@@ -1,0 +1,757 @@
+import {
+    Badge,
+    Button,
+    Card,
+    CardInset,
+    Input,
+    SegmentedControl,
+    Select,
+    toast,
+} from '@/components/design-core';
+import BentoLayout from '@/layouts/bento-layout';
+import { Head, router, useForm } from '@inertiajs/react';
+import { ArrowRight, Plus, Trash } from '@phosphor-icons/react';
+import { useMemo, useState } from 'react';
+
+interface PaperRow {
+    id: number;
+    name: string;
+    length_cm: number;
+    width_cm: number;
+    gsm: number;
+    price_per_kg: number;
+}
+
+interface PresetRow {
+    id: number;
+    name: string;
+    mode: 'lengkap' | 'ongkos';
+    is_default: boolean;
+    config_json: {
+        fields?: Record<string, number>;
+        persen?: number;
+        bulat?: number;
+    };
+}
+
+interface QuoteRow {
+    id: number;
+    mode: 'lengkap' | 'ongkos';
+    job_name: string;
+    customer_name: string | null;
+    phone: string | null;
+    unit: string;
+    oplah: number | null;
+    payload_json: Record<string, unknown>;
+    total_cost: number;
+    total_price: number;
+    unit_price: number;
+}
+
+interface Props {
+    quotes: QuoteRow[];
+    presets: PresetRow[];
+    papers: PaperRow[];
+}
+
+type ViewTab = 'list' | 'lengkap' | 'ongkos' | 'presets' | 'papers';
+
+function formatRp(n: number): string {
+    return 'Rp ' + Math.round(n || 0).toLocaleString('id-ID');
+}
+
+function calcClient(d: {
+    mode: 'lengkap' | 'ongkos';
+    oplah: number;
+    persen: number;
+    diskon: number;
+    bulat: number;
+    fields: Record<string, number>;
+    isi: Record<string, number>;
+    cover: Record<string, number>;
+    plats: Array<Record<string, number | string>>;
+    extra: Array<{ nama: string; qty: number; harga: number }>;
+}) {
+    const lines: Array<{ name: string; qty: number; rate: number; total: number }> = [];
+    const pos = (name: string, qty: number, rate: number) => {
+        if (qty > 0 && rate > 0) lines.push({ name, qty, rate, total: qty * rate });
+    };
+    const paper = (name: string, sheets: number, o: Record<string, number>) => {
+        if (sheets <= 0) return;
+        const kg = (sheets * (o.panjang || 0) * (o.lebar || 0) * (o.gsm || 0)) / 1e7;
+        pos(`${name} (kg)`, kg, o.harga || 0);
+    };
+    const f = d.fields || {};
+    const v = (k: string) => Number(f[k] || 0);
+    let qty = Number(d.oplah || 0);
+
+    if (d.mode === 'lengkap') {
+        const sheets = v('halaman') / (v('perLembar') || 1);
+        const bahan = v('bahan');
+        paper('Kertas isi', (sheets * bahan) / (v('up') || 1), d.isi || {});
+        paper('Kertas cover', v('cover') / (v('perCover') || 1), d.cover || {});
+        pos('Plat isi', v('plat') * sheets, v('hargaPlat'));
+        pos('Cetak isi', v('plat') * sheets, v('cetak'));
+        pos('Druk isi', v('plat') * sheets * Math.max(0, bahan - v('pengurang')), v('druk'));
+        pos('Plat cover', v('platCover'), v('hargaPlatCover'));
+        pos('Cetak cover', v('platCover'), v('cetakCover'));
+        pos('Druk cover', v('platCover') * Math.max(0, v('cover') - v('pengurang')), v('drukCover'));
+        const lipat = Math.max(0, bahan * sheets - 3000) * v('faktor') * v('tarifLipat') + v('tetap');
+        pos('Lipat', 1, lipat);
+        pos('Komplit', 1, lipat / 2);
+        pos('Bending', v('tinggi') * v('tebal') * bahan, v('bending'));
+        pos('Wrapping', v('tinggiWrap') * v('tebal') * bahan, v('wrapping'));
+        pos('Kirim', 1, v('kirim'));
+    } else {
+        qty = 0;
+        let folded = false;
+        (d.plats || []).forEach((p, i) => {
+            const q = Number(p.oplah || 0);
+            const plates = Number(p.plat || 0) * Number(p.set || 0);
+            qty += q;
+            pos(`Plat ${i + 1}`, plates, p.owner === 'customer' ? 0 : Number(p.harga || 0));
+            pos(`Cetak ${i + 1}`, plates, Number(p.cetak || 0));
+            pos(`Druk ${i + 1}`, plates * Math.max(0, q - 1000), v('druk'));
+            if (Number(p.lipat || 0) > 0) {
+                folded = true;
+                pos(`Lipat ${i + 1}`, Math.max(0, q - 3000) * Number(p.lipat || 0), Number(p.tarif || 0));
+            }
+        });
+        if (folded) pos('Biaya tetap lipat', 1, 150000);
+        pos('Potong (kg)', v('berat'), v('potong'));
+    }
+
+    (d.extra || []).forEach((p) => pos(p.nama || 'Biaya tambahan', Number(p.qty || 0), Number(p.harga || 0)));
+
+    const biaya = lines.reduce((a, b) => a + b.total, 0);
+    const gain = (biaya * Number(d.persen || 0)) / 100;
+    const total = Math.max(0, biaya + gain - Number(d.diskon || 0));
+    const step = Number(d.bulat || 0);
+    const rawUnit = qty > 0 ? total / qty : 0;
+    const unit = step > 0 ? Math.ceil(rawUnit / step) * step : rawUnit;
+
+    return { lines, qty, biaya, gain, total, unit };
+}
+
+export default function CalculatorIndex({ quotes, presets, papers }: Props) {
+    const [view, setView] = useState<ViewTab>('list');
+    const [editingQuoteId, setEditingQuoteId] = useState<number | null>(null);
+
+    const [mode, setMode] = useState<'lengkap' | 'ongkos'>('lengkap');
+    const [nama, setNama] = useState('');
+    const [pelanggan, setPelanggan] = useState('');
+    const [telepon, setTelepon] = useState('');
+    const [satuan, setSatuan] = useState('buku');
+    const [oplah, setOplah] = useState<number>(500);
+    const [persen, setPersen] = useState<number>(25);
+    const [diskon, setDiskon] = useState<number>(0);
+    const [bulat, setBulat] = useState<number>(500);
+    const [fields, setFields] = useState<Record<string, number>>({
+        bahan: 550,
+        halaman: 100,
+        perLembar: 16,
+        up: 2,
+        plat: 2,
+        hargaPlat: 37000,
+        cetak: 60000,
+        druk: 20,
+        pengurang: 1000,
+        potong: 1000,
+    });
+    const [isi, setIsi] = useState<Record<string, number>>({ panjang: 109, lebar: 79, gsm: 70, harga: 15500 });
+    const [cover, setCover] = useState<Record<string, number>>({ panjang: 109, lebar: 79, gsm: 230, harga: 17200 });
+    const [plats, setPlats] = useState<Array<Record<string, number | string>>>([
+        { oplah: 2000, plat: 4, set: 2, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+    ]);
+    const [extra, setExtra] = useState<Array<{ nama: string; qty: number; harga: number }>>([]);
+    const [saving, setSaving] = useState(false);
+
+    const [presetName, setPresetName] = useState('');
+    const [presetDefault, setPresetDefault] = useState(false);
+    const paperForm = useForm({ name: '', length_cm: '109', width_cm: '79', gsm: '70', price_per_kg: '15500' });
+
+    const hasil = useMemo(
+        () => calcClient({ mode, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra }),
+        [mode, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra],
+    );
+
+    function openNew(nextMode: 'lengkap' | 'ongkos') {
+        setEditingQuoteId(null);
+        setMode(nextMode);
+        const def = presets.find((p) => p.is_default && p.mode === nextMode);
+        if (def?.config_json) {
+            setFields((prev) => ({ ...prev, ...(def.config_json.fields ?? {}) }));
+            if (def.config_json.persen !== undefined) setPersen(def.config_json.persen);
+            if (def.config_json.bulat !== undefined) setBulat(def.config_json.bulat);
+        }
+        setView(nextMode);
+    }
+
+    function openQuote(q: QuoteRow) {
+        const p = q.payload_json as Record<string, unknown>;
+        setEditingQuoteId(q.id);
+        setMode(q.mode);
+        setNama(q.job_name);
+        setPelanggan(q.customer_name ?? '');
+        setTelepon(q.phone ?? '');
+        setSatuan(q.unit || 'buku');
+        setOplah(Number(p.oplah ?? q.oplah ?? 0));
+        setPersen(Number(p.persen ?? 25));
+        setDiskon(Number(p.diskon ?? 0));
+        setBulat(Number(p.bulat ?? 0));
+        setFields((p.fields as Record<string, number>) ?? {});
+        setIsi((p.isi as Record<string, number>) ?? {});
+        setCover((p.cover as Record<string, number>) ?? {});
+        setPlats(
+            (p.plats as Array<Record<string, number | string>>) ?? [
+                { oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+            ],
+        );
+        setExtra((p.extra as Array<{ nama: string; qty: number; harga: number }>) ?? []);
+        setView(q.mode);
+    }
+
+    function saveQuote() {
+        if (!nama.trim()) return toast.error('Isi nama pekerjaan terlebih dahulu.');
+        setSaving(true);
+        const payload = { mode, nama, pelanggan, telepon, satuan, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra };
+        const opts = {
+            preserveScroll: true,
+            onSuccess: () => {
+                toast.success('Penawaran berhasil disimpan.');
+                setView('list');
+            },
+            onError: (errors: Record<string, string>) => toast.error(Object.values(errors)[0] || 'Gagal menyimpan penawaran.'),
+            onFinish: () => setSaving(false),
+        };
+        if (editingQuoteId) router.put(`/calculator/quotes/${editingQuoteId}`, payload, opts);
+        else router.post('/calculator/quotes', payload, opts);
+    }
+
+    function savePreset() {
+        if (!presetName.trim()) return toast.error('Isi nama preset tarif.');
+        router.post(
+            '/calculator/presets',
+            { name: presetName.trim(), mode, is_default: presetDefault, config_json: { fields, persen, bulat } },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    toast.success('Preset tarif tersimpan.');
+                    setPresetName('');
+                    setPresetDefault(false);
+                },
+            },
+        );
+    }
+
+    function applyPaper(target: 'isi' | 'cover', paperId: string) {
+        const p = papers.find((x) => String(x.id) === paperId);
+        if (!p) return;
+        const val = { panjang: p.length_cm, lebar: p.width_cm, gsm: p.gsm, harga: p.price_per_kg };
+        if (target === 'isi') setIsi(val);
+        else setCover(val);
+    }
+
+    function handleTabChange(next: ViewTab) {
+        if (next === 'lengkap' || next === 'ongkos') {
+            openNew(next);
+        } else {
+            setView(next);
+        }
+    }
+
+    return (
+        <BentoLayout activeTab="kalkulator">
+            <Head title="Kalkulator Cetak" />
+
+            <div className="mb-5">
+                <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.03em] text-ink">Kalkulator Cetak</h1>
+                <p className="mt-1 text-[14px] text-ink-secondary">
+                    Hitung &amp; simpan penawaran lengkap (Terima Jadi) maupun ongkos cetak (Broker), kelola preset tarif &amp; daftar kertas.
+                </p>
+            </div>
+
+            {/* Spring SegmentedControl Sub-Nav */}
+            <div className="mb-5 overflow-x-auto pb-1">
+                <SegmentedControl
+                    aria-label="Menu kalkulator"
+                    value={view}
+                    onValueChange={handleTabChange}
+                    options={[
+                        { value: 'list', label: 'Penawaran' },
+                        { value: 'lengkap', label: 'Hitung Baru' },
+                        { value: 'ongkos', label: 'Ongkos Cetak' },
+                        { value: 'presets', label: 'Preset' },
+                        { value: 'papers', label: 'Kertas' },
+                    ]}
+                />
+            </div>
+
+            {/* VIEW 1: DAFTAR PENAWARAN */}
+            {view === 'list' && (
+                <Card className="p-5 sm:p-6">
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-ink">Daftar Penawaran ({quotes.length})</h2>
+                        <div className="flex gap-2">
+                            <Button size="sm" pill variant="primary" onClick={() => openNew('lengkap')}>
+                                <Plus size={14} weight="bold" />
+                                <span>Hitung Baru</span>
+                            </Button>
+                            <Button size="sm" pill variant="secondary" onClick={() => openNew('ongkos')}>
+                                Ongkos Cetak
+                            </Button>
+                        </div>
+                    </div>
+
+                    {quotes.length === 0 ? (
+                        <CardInset className="border-dashed py-8 text-center text-[13.5px] text-ink-tertiary">
+                            Belum ada penawaran tersimpan. Klik <strong className="text-ink">Hitung Baru</strong> untuk mulai.
+                        </CardInset>
+                    ) : (
+                        <div className="overflow-x-auto rounded-[var(--radius-inner)] border border-hairline">
+                            <table className="w-full min-w-[640px] border-collapse text-[13px] tabular-nums">
+                                <thead>
+                                    <tr className="border-b border-hairline bg-canvas/70 text-left text-[11.5px] font-medium tracking-[0.03em] text-ink-tertiary uppercase">
+                                        <th className="p-3">Pekerjaan / Pelanggan</th>
+                                        <th className="p-3">Jenis</th>
+                                        <th className="p-3 text-right">Total</th>
+                                        <th className="p-3 text-right">Harga / Unit</th>
+                                        <th className="p-3 text-right">Tindakan</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-hairline">
+                                    {quotes.map((q) => (
+                                        <tr key={q.id} className="hover:bg-surface-hover">
+                                            <td className="p-3">
+                                                <div className="font-semibold text-ink">{q.job_name}</div>
+                                                <div className="text-[12px] text-ink-tertiary">{q.customer_name || '-'}</div>
+                                            </td>
+                                            <td className="p-3">
+                                                <Badge tone={q.mode === 'ongkos' ? 'neutral' : 'accent'}>
+                                                    {q.mode === 'ongkos' ? 'Ongkos cetak' : 'Penawaran lengkap'}
+                                                </Badge>
+                                            </td>
+                                            <td className="p-3 text-right font-semibold text-ink">{formatRp(q.total_price)}</td>
+                                            <td className="p-3 text-right text-ink-secondary">
+                                                {formatRp(q.unit_price)} / {q.unit}
+                                            </td>
+                                            <td className="p-3 text-right">
+                                                <div className="flex justify-end gap-1.5">
+                                                    <Button size="sm" pill variant="tinted" onClick={() => openQuote(q)}>
+                                                        Buka
+                                                    </Button>
+                                                    <Button size="sm" pill variant="primary" onClick={() => router.post(`/calculator/quotes/${q.id}/to-spk`)}>
+                                                        <span>Buat SPK</span>
+                                                        <ArrowRight size={13} weight="bold" />
+                                                    </Button>
+                                                    <Button
+                                                        size="icon"
+                                                        variant="destructive"
+                                                        aria-label="Hapus penawaran"
+                                                        onClick={() => router.delete(`/calculator/quotes/${q.id}`, { preserveScroll: true })}
+                                                    >
+                                                        <Trash size={14} />
+                                                    </Button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </Card>
+            )}
+
+            {/* VIEW 2 & 3: EDITOR LENGKAP / ONGKOS */}
+            {(view === 'lengkap' || view === 'ongkos') && (
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+                    <div className="flex flex-col gap-4">
+                        <Card className="p-5 sm:p-6">
+                            <h2 className="mb-3.5 text-[16px] font-semibold tracking-[-0.02em] text-ink">
+                                {mode === 'lengkap' ? 'Penawaran Lengkap (Terima Jadi)' : 'Ongkos Cetak Tanpa Kertas (Broker)'}
+                            </h2>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Nama pekerjaan *</span>
+                                    <Input
+                                        value={nama}
+                                        onChange={(e) => setNama(e.target.value)}
+                                        placeholder="Contoh: Buku Natal 120 Hal"
+                                    />
+                                </label>
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Pelanggan</span>
+                                    <Input value={pelanggan} onChange={(e) => setPelanggan(e.target.value)} />
+                                </label>
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Satuan produk *</span>
+                                    <Input value={satuan} onChange={(e) => setSatuan(e.target.value)} />
+                                </label>
+                                {mode === 'lengkap' && (
+                                    <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                        <span>Oplah *</span>
+                                        <Input
+                                            type="number"
+                                            min={1}
+                                            value={oplah}
+                                            onChange={(e) => setOplah(Number(e.target.value))}
+                                            className="tabular-nums"
+                                        />
+                                    </label>
+                                )}
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Markup (%)</span>
+                                    <Input
+                                        type="number"
+                                        step="any"
+                                        value={persen}
+                                        onChange={(e) => setPersen(Number(e.target.value))}
+                                        className="tabular-nums"
+                                    />
+                                </label>
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Pembulatan unit</span>
+                                    <Select value={bulat} onChange={(e) => setBulat(Number(e.target.value))}>
+                                        <option value={0}>Tanpa pembulatan</option>
+                                        <option value={100}>Ke atas Rp 100</option>
+                                        <option value={500}>Ke atas Rp 500</option>
+                                        <option value={1000}>Ke atas Rp 1.000</option>
+                                    </Select>
+                                </label>
+                            </div>
+                        </Card>
+
+                        {mode === 'lengkap' ? (
+                            <Card className="p-5 sm:p-6">
+                                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Kertas, Plat, &amp; Cetak Isi</h3>
+                                    {papers.length > 0 && (
+                                        <Select
+                                            defaultValue=""
+                                            onChange={(e) => applyPaper('isi', e.target.value)}
+                                            className="h-9 w-auto min-w-[200px] text-[12.5px]"
+                                        >
+                                            <option value="">Pakai kertas tersimpan...</option>
+                                            {papers.map((p) => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name} ({p.gsm} gsm)
+                                                </option>
+                                            ))}
+                                        </Select>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                    {[
+                                        ['bahan', 'Set bahan'],
+                                        ['halaman', 'Halaman isi'],
+                                        ['perLembar', 'Hal / lembar'],
+                                        ['up', 'Up / plano'],
+                                        ['plat', 'Jumlah plat'],
+                                        ['hargaPlat', 'Harga / plat'],
+                                        ['cetak', 'Ongkos cetak'],
+                                        ['druk', 'Tarif druk'],
+                                    ].map(([k, lbl]) => (
+                                        <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                            <span>{lbl}</span>
+                                            <Input
+                                                type="number"
+                                                step="any"
+                                                value={fields[k] ?? 0}
+                                                onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
+                                                className="tabular-nums"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-hairline pt-4 sm:grid-cols-4">
+                                    {[
+                                        ['panjang', 'Plano P (cm)'],
+                                        ['lebar', 'Plano L (cm)'],
+                                        ['gsm', 'Gramasi (gsm)'],
+                                        ['harga', 'Harga (Rp/kg)'],
+                                    ].map(([k, lbl]) => (
+                                        <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                            <span>{lbl}</span>
+                                            <Input
+                                                type="number"
+                                                step="any"
+                                                value={isi[k] ?? 0}
+                                                onChange={(e) => setIsi({ ...isi, [k]: Number(e.target.value) })}
+                                                className="tabular-nums"
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                            </Card>
+                        ) : (
+                            <Card className="p-5 sm:p-6">
+                                <div className="mb-3.5 flex items-center justify-between">
+                                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Komponen Plat &amp; Ongkos</h3>
+                                    <Button
+                                        size="sm"
+                                        pill
+                                        variant="tinted"
+                                        onClick={() =>
+                                            setPlats([
+                                                ...plats,
+                                                { oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+                                            ])
+                                        }
+                                    >
+                                        <Plus size={14} weight="bold" />
+                                        <span>Komponen</span>
+                                    </Button>
+                                </div>
+                                <div className="flex flex-col gap-3">
+                                    {plats.map((p, i) => (
+                                        <CardInset key={i} className="grid grid-cols-2 gap-2.5 p-3.5 sm:grid-cols-4">
+                                            {[
+                                                ['oplah', 'Oplah'],
+                                                ['plat', 'Plat / keteran'],
+                                                ['set', 'Jml keteran'],
+                                                ['harga', 'Harga plat'],
+                                                ['cetak', 'Ongkos cetak'],
+                                                ['lipat', 'Faktor lipat'],
+                                                ['tarif', 'Tarif lipat'],
+                                            ].map(([k, lbl]) => (
+                                                <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                    <span>{lbl}</span>
+                                                    <Input
+                                                        type="number"
+                                                        value={Number(p[k] ?? 0)}
+                                                        onChange={(e) =>
+                                                            setPlats(plats.map((row, idx) => (idx === i ? { ...row, [k]: Number(e.target.value) } : row)))
+                                                        }
+                                                        className="tabular-nums"
+                                                    />
+                                                </label>
+                                            ))}
+                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>Penyedia plat</span>
+                                                <Select
+                                                    value={String(p.owner ?? 'reda')}
+                                                    onChange={(e) =>
+                                                        setPlats(plats.map((row, idx) => (idx === i ? { ...row, owner: e.target.value } : row)))
+                                                    }
+                                                >
+                                                    <option value="reda">Reda Printing</option>
+                                                    <option value="customer">Pelanggan</option>
+                                                </Select>
+                                            </label>
+                                        </CardInset>
+                                    ))}
+                                </div>
+                            </Card>
+                        )}
+
+                        {/* Save as Preset */}
+                        <Card className="p-5">
+                            <h3 className="mb-2.5 text-[14px] font-semibold text-ink">Simpan Tarif sebagai Preset</h3>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                                <Input
+                                    value={presetName}
+                                    onChange={(e) => setPresetName(e.target.value)}
+                                    placeholder="Contoh: Standar Buku BW"
+                                    className="min-w-[200px] flex-1"
+                                />
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink-secondary">
+                                    <input
+                                        type="checkbox"
+                                        checked={presetDefault}
+                                        onChange={(e) => setPresetDefault(e.target.checked)}
+                                        className="h-4 w-4 rounded accent-[var(--accent)]"
+                                    />
+                                    <span>Default</span>
+                                </label>
+                                <Button variant="secondary" pill onClick={savePreset}>
+                                    Simpan Preset
+                                </Button>
+                            </div>
+                        </Card>
+                    </div>
+
+                    {/* Right Sticky Contrast Summary Card */}
+                    <aside className="sticky top-4 rounded-[var(--radius-card)] bg-ink p-5 text-canvas shadow-[var(--shadow-dialog)]">
+                        <div className="flex items-center justify-between text-[11.5px] font-semibold tracking-[0.04em] uppercase opacity-75">
+                            <span>HASIL PERHITUNGAN</span>
+                            <span className="h-2 w-2 rounded-full bg-accent" />
+                        </div>
+
+                        <div className="mt-3.5 space-y-1.5 text-[13px] tabular-nums">
+                            <div className="flex justify-between">
+                                <span className="opacity-75">Biaya produksi</span>
+                                <strong className="font-semibold">{formatRp(hasil.biaya)}</strong>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="opacity-75">Keuntungan ({persen}%)</span>
+                                <strong className="font-semibold text-success">{formatRp(hasil.gain)}</strong>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="opacity-75">Diskon</span>
+                                <strong className="font-semibold">{formatRp(diskon)}</strong>
+                            </div>
+                        </div>
+
+                        <div className="mt-4 border-t border-canvas/15 pt-3.5 tabular-nums">
+                            <div className="text-[11px] font-medium tracking-[0.04em] uppercase opacity-70">TOTAL PENAWARAN</div>
+                            <div className="mt-0.5 text-[28px] leading-tight font-semibold tracking-[-0.03em]">{formatRp(hasil.total)}</div>
+                            <div className="mt-2 inline-flex rounded-full bg-accent px-3 py-1 text-[12px] font-semibold text-accent-fg">
+                                {formatRp(hasil.unit)} / {satuan || 'unit'}
+                            </div>
+                        </div>
+
+                        <details className="mt-4 rounded-[14px] bg-canvas/10 p-3 text-[12.5px]">
+                            <summary className="cursor-pointer font-medium">Rincian pos biaya ({hasil.lines.length})</summary>
+                            <div className="mt-2 space-y-1 opacity-85 tabular-nums">
+                                {hasil.lines.map((l, i) => (
+                                    <div key={i} className="flex justify-between gap-2">
+                                        <span className="truncate">{l.name}</span>
+                                        <span className="shrink-0 font-semibold">{formatRp(l.total)}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </details>
+
+                        <button
+                            type="button"
+                            disabled={saving}
+                            onClick={saveQuote}
+                            className="focus-ring mt-4 flex h-11 w-full cursor-pointer items-center justify-center rounded-full bg-canvas px-5 text-[14px] font-semibold text-ink transition-transform hover:opacity-90 active:scale-[0.97] disabled:opacity-50"
+                        >
+                            {saving ? 'Menyimpan...' : editingQuoteId ? 'Perbarui Penawaran' : 'Hitung & Simpan Penawaran'}
+                        </button>
+                    </aside>
+                </div>
+            )}
+
+            {/* VIEW 4: PRESETS */}
+            {view === 'presets' && (
+                <Card className="p-5 sm:p-6">
+                    <h2 className="mb-3.5 text-[17px] font-semibold tracking-[-0.02em] text-ink">Preset Tarif ({presets.length})</h2>
+                    {presets.length === 0 ? (
+                        <p className="text-[13.5px] text-ink-tertiary">Belum ada preset tarif. Simpan preset dari tab Hitung Baru atau Ongkos Cetak.</p>
+                    ) : (
+                        <div className="flex flex-col gap-2">
+                            {presets.map((p) => (
+                                <CardInset key={p.id} className="flex items-center justify-between px-4 py-3 text-[13px]">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-semibold text-ink">{p.name}</span>
+                                            {p.is_default && <Badge tone="success">Default</Badge>}
+                                        </div>
+                                        <div className="text-[12px] text-ink-tertiary">
+                                            {p.mode === 'ongkos' ? 'Ongkos cetak' : 'Penawaran lengkap'}
+                                        </div>
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        pill
+                                        variant="destructive"
+                                        onClick={() => router.delete(`/calculator/presets/${p.id}`, { preserveScroll: true })}
+                                    >
+                                        Hapus
+                                    </Button>
+                                </CardInset>
+                            ))}
+                        </div>
+                    )}
+                </Card>
+            )}
+
+            {/* VIEW 5: DAFTAR KERTAS */}
+            {view === 'papers' && (
+                <Card className="p-5 sm:p-6">
+                    <h2 className="mb-3.5 text-[17px] font-semibold tracking-[-0.02em] text-ink">Daftar Kertas ({papers.length})</h2>
+                    <CardInset className="mb-4 p-4">
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                paperForm.post('/calculator/papers', {
+                                    preserveScroll: true,
+                                    onSuccess: () => {
+                                        toast.success('Kertas ditambahkan.');
+                                        paperForm.reset('name');
+                                    },
+                                });
+                            }}
+                            className="grid grid-cols-2 gap-2.5 sm:grid-cols-6"
+                        >
+                            <Input
+                                required
+                                value={paperForm.data.name}
+                                onChange={(e) => paperForm.setData('name', e.target.value)}
+                                placeholder="Nama kertas (mis. HVS 70gr)"
+                                className="col-span-2"
+                            />
+                            <Input
+                                type="number"
+                                step="any"
+                                required
+                                value={paperForm.data.length_cm}
+                                onChange={(e) => paperForm.setData('length_cm', e.target.value)}
+                                placeholder="P (cm)"
+                                className="tabular-nums"
+                            />
+                            <Input
+                                type="number"
+                                step="any"
+                                required
+                                value={paperForm.data.width_cm}
+                                onChange={(e) => paperForm.setData('width_cm', e.target.value)}
+                                placeholder="L (cm)"
+                                className="tabular-nums"
+                            />
+                            <Input
+                                type="number"
+                                step="any"
+                                required
+                                value={paperForm.data.gsm}
+                                onChange={(e) => paperForm.setData('gsm', e.target.value)}
+                                placeholder="GSM"
+                                className="tabular-nums"
+                            />
+                            <div className="flex gap-2">
+                                <Input
+                                    type="number"
+                                    required
+                                    value={paperForm.data.price_per_kg}
+                                    onChange={(e) => paperForm.setData('price_per_kg', e.target.value)}
+                                    placeholder="Rp/kg"
+                                    className="tabular-nums"
+                                />
+                                <Button type="submit" size="icon" variant="primary" aria-label="Tambah kertas">
+                                    <Plus size={16} weight="bold" />
+                                </Button>
+                            </div>
+                        </form>
+                    </CardInset>
+
+                    <div className="flex flex-col gap-2">
+                        {papers.map((p) => (
+                            <CardInset key={p.id} className="flex items-center justify-between px-4 py-3 text-[13px] tabular-nums">
+                                <div>
+                                    <div className="font-semibold text-ink">{p.name}</div>
+                                    <div className="text-[12px] text-ink-tertiary">
+                                        {p.length_cm} × {p.width_cm} cm · {p.gsm} gsm
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <span className="font-semibold text-ink">{formatRp(p.price_per_kg)} / kg</span>
+                                    <Button
+                                        size="sm"
+                                        pill
+                                        variant="destructive"
+                                        onClick={() => router.delete(`/calculator/papers/${p.id}`, { preserveScroll: true })}
+                                    >
+                                        Hapus
+                                    </Button>
+                                </div>
+                            </CardInset>
+                        ))}
+                    </div>
+                </Card>
+            )}
+        </BentoLayout>
+    );
+}
