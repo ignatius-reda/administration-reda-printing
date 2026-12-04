@@ -78,8 +78,8 @@ tests/Feature/                                   # test alur utama
 Prasyarat: PHP 8.2+, Composer, Node.js 20+, MySQL/MariaDB (mis. XAMPP).
 
 ```powershell
-git clone https://github.com/ignatius-reda/laravel-reda-printing.git
-cd laravel-reda-printing
+git clone https://github.com/ignatius-reda/administration-reda-printing.git
+cd administration-reda-printing
 
 composer install
 npm install
