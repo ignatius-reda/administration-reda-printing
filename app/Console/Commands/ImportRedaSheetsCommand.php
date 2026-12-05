@@ -76,6 +76,8 @@ class ImportRedaSheetsCommand extends Command
         }
 
         $counts = DB::transaction(function () use ($sheets, $rawSheets) {
+            // Imports can replace opening balances and ledger rows, including their loan bindings.
+            Loan::query()->orderBy('id')->lockForUpdate()->get(['id']);
             $counts = [];
 
             $counts['business_settings'] = $this->importBusinessSettings($sheets['Info_Usaha'] ?? []);

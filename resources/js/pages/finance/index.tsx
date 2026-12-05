@@ -662,7 +662,7 @@ export default function FinanceIndex({ period, report }: Props) {
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                             <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                 <span>Jenis transaksi</span>
-                                <Select value={txForm.data.kind} onChange={(e) => txForm.setData('kind', e.target.value)}>
+                                <Select value={txForm.data.kind} onChange={(e) => txForm.setData((data) => ({ ...data, kind: e.target.value, evidence: null }))}>
                                     {Object.entries(KIND_LABELS)
                                         .filter(([k]) => k !== 'ADJUST')
                                         .map(([k, v]) => (

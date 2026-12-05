@@ -44,6 +44,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('finance/accounts/{account}/balance', [FinanceController::class, 'updateAccountBalance'])->name('finance.accounts.balance');
     Route::post('finance/masters/{entity}', [FinanceController::class, 'storeMaster'])->name('finance.masters.store');
     Route::get('finance/export', [FinanceController::class, 'exportCsv'])->name('finance.export');
+    Route::get('finance/entries/{entry}/evidence', [FinanceController::class, 'downloadEvidence'])->name('finance.entries.evidence');
 
     // Kalkulator Penawaran Cetak
     Route::get('calculator', [CalculatorController::class, 'index'])->name('calculator.index');
@@ -57,5 +58,5 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('calculator/papers/{paper}', [CalculatorController::class, 'destroyPaper'])->name('calculator.papers.destroy');
 });
 
-require __DIR__.'/settings.php';
-require __DIR__.'/auth.php';
+require __DIR__ . '/settings.php';
+require __DIR__ . '/auth.php';

@@ -9,9 +9,13 @@ use App\Models\Loan;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
+use App\Services\FinanceService;
 use Carbon\Carbon;
 use Database\Seeders\RedaPrintingSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 class FinanceWorkflowTest extends TestCase
@@ -79,6 +83,78 @@ class FinanceWorkflowTest extends TestCase
         $this->get("/finance/export?from={$today}&to={$today}")
             ->assertOk()
             ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+    }
+
+    public function test_csv_export_neutralizes_formulas_without_changing_numbers_or_stored_text(): void
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+        $account = FinanceAccount::firstOrFail();
+        $account->update(['name' => '@SUM(1,2)']);
+        $order = Order::create([
+            'job_no' => '=1+1', 'customer_name' => 'CSV', 'segment' => 'broker',
+            'title' => 'Ekspor', 'entry_date' => $today,
+        ]);
+        $cases = [
+            ['=1+1', true],
+            ['+SUM(1,2)', true],
+            ['-1+2', true],
+            ['@SUM(1,2)', true],
+            [" \t=1+1", true],
+            ["\r\n=1+1", true],
+            ["\u{FEFF}=1+1", true],
+            ["\u{00A0}=1+1", true],
+            ["\u{200B}=1+1", true],
+            ['＝1+1', true],
+            ['＋1+1', true],
+            ['－1+1', true],
+            ['＠SUM(1,2)', true],
+            ["\tCatatan", true],
+            ["\rCatatan", true],
+            ["\nCatatan", true],
+            ['teks\\",=1+1', false],
+            ['Tinta "CMYK", isi; lainnya', false],
+            ["Baris 1\nBaris 2", false],
+            ['Cetak buku', false],
+            ['', false],
+        ];
+        $expectedRows = [];
+        foreach ($cases as $i => [$text, $protect]) {
+            $amount = $i === 0 ? -12345 : 10000 + $i;
+            $entry = FinanceEntry::create([
+                'entry_uuid' => (string) Str::uuid(), 'kind' => 'EXPENSE', 'entry_date' => $today,
+                'account_id' => $account->id, 'order_id' => $order->id, 'category' => '+1+1',
+                'description' => $text, 'notes' => $text, 'amount' => $amount, 'is_active' => true,
+            ]);
+            $expectedRows[$amount] = [$protect ? "\t".$text : $text, $entry->id, $text];
+        }
+
+        $csv = $this->get('/finance/export?from='.$today.'&to='.$today)->assertOk()->streamedContent();
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
+        $this->assertStringContainsString("\"\t=1+1\"", $csv);
+        $stream = fopen('php://temp', 'w+');
+        fwrite($stream, $csv);
+        fseek($stream, 3);
+        try {
+            $this->assertSame(['Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Rekening', 'Job', 'Nominal', 'Status', 'Catatan'], fgetcsv($stream, escape: ''));
+            $count = 0;
+            while (($row = fgetcsv($stream, escape: '')) !== false) {
+                $this->assertCount(9, $row);
+                $amount = (int) $row[6];
+                $this->assertArrayHasKey($amount, $expectedRows);
+                [$expectedText, $entryId, $storedText] = $expectedRows[$amount];
+                $this->assertSame([
+                    $today, 'EXPENSE', "\t+1+1", $expectedText, "\t@SUM(1,2)", "\t=1+1",
+                    (string) $amount, 'Aktif', $expectedText,
+                ], $row);
+                $this->assertSame($storedText, FinanceEntry::findOrFail($entryId)->description);
+                unset($expectedRows[$amount]);
+                $count++;
+            }
+            $this->assertSame(count($cases), $count);
+            $this->assertSame([], $expectedRows);
+        } finally {
+            fclose($stream);
+        }
     }
 
     public function test_loan_overpay_is_rejected_and_salary_duplicate_guarded(): void
@@ -157,5 +233,65 @@ class FinanceWorkflowTest extends TestCase
         $this->assertSame(2000000, (int) $order->remaining);
         $this->assertDatabaseHas('payment_revisions', ['payment_id' => $payment->id, 'revision' => 2]);
         $this->assertFalse((bool) $payment->fresh()->is_active);
+    }
+
+    public function test_loan_payments_check_the_latest_balance_inside_the_write_transaction(): void
+    {
+        $outerLevel = DB::transactionLevel();
+        $this->partialMock(FinanceService::class, function (MockInterface $mock) use ($outerLevel) {
+            $mock->shouldReceive('loanProjection')->twice()->withArgs(function () use ($outerLevel) {
+                $this->assertGreaterThan($outerLevel, DB::transactionLevel());
+
+                return true;
+            })->passthru();
+        });
+        $loan = Loan::create(['name' => 'Pinjaman', 'lender' => 'Bank', 'opening_balance' => 100000]);
+        $payload = [
+            'kind' => 'LOAN_PAY', 'entry_date' => now('Asia/Jakarta')->toDateString(),
+            'account_id' => FinanceAccount::firstOrFail()->id, 'loan_id' => $loan->id,
+            'description' => 'Cicilan', 'principal' => 80000, 'request_id' => 'loan-payment-first',
+        ];
+        $this->post('/finance/entries', $payload)->assertSessionHasNoErrors();
+        $payload['request_id'] = 'loan-payment-second';
+        $this->postJson('/finance/entries', $payload)->assertUnprocessable()->assertJsonValidationErrors('principal');
+
+        $this->assertSame(1, FinanceEntry::where('loan_id', $loan->id)->count());
+        $this->assertSame(20000, 100000 - (int) FinanceEntry::where('loan_id', $loan->id)->sum('principal'));
+        $this->assertDatabaseCount('finance_entry_revisions', 1);
+    }
+
+    public function test_loan_draw_cannot_be_canceled_until_dependent_repayment_is_canceled(): void
+    {
+        $loan = Loan::create(['name' => 'Pinjaman', 'lender' => 'Bank', 'opening_balance' => 0]);
+        $payload = [
+            'kind' => 'LOAN_DRAW', 'entry_date' => now('Asia/Jakarta')->toDateString(),
+            'account_id' => FinanceAccount::firstOrFail()->id, 'loan_id' => $loan->id,
+            'description' => 'Pencairan', 'amount' => 100000,
+        ];
+        $this->post('/finance/entries', $payload)->assertSessionHasNoErrors();
+        $draw = FinanceEntry::where('kind', 'LOAN_DRAW')->firstOrFail();
+        $payload = array_replace($payload, ['kind' => 'LOAN_PAY', 'description' => 'Cicilan', 'principal' => 80000]);
+        $this->post('/finance/entries', $payload)->assertSessionHasNoErrors();
+        $repayment = FinanceEntry::where('kind', 'LOAN_PAY')->firstOrFail();
+
+        $outerLevel = DB::transactionLevel();
+        $this->partialMock(FinanceService::class, function (MockInterface $mock) use ($outerLevel) {
+            $mock->shouldReceive('loanProjection')->times(3)->withArgs(function () use ($outerLevel) {
+                $this->assertGreaterThan($outerLevel, DB::transactionLevel());
+
+                return true;
+            })->passthru();
+        });
+        $this->post('/finance/entries/'.$draw->id.'/cancel', ['reason' => 'Koreksi'])->assertSessionHasErrors('reason');
+        $this->assertTrue($draw->fresh()->is_active);
+        $this->assertSame(1, (int) $draw->fresh()->revision);
+
+        $this->post('/finance/entries/'.$repayment->id.'/cancel', ['reason' => 'Koreksi'])->assertSessionHasNoErrors();
+        $this->post('/finance/entries/'.$draw->id.'/cancel', ['reason' => 'Koreksi'])->assertSessionHasNoErrors();
+        $this->assertFalse($draw->fresh()->is_active);
+        $this->assertFalse($repayment->fresh()->is_active);
+        $this->post('/finance/entries/'.$draw->id.'/cancel', ['reason' => 'Ulang'])->assertSessionHasErrors('reason');
+        $this->assertSame(2, (int) $draw->fresh()->revision);
+        $this->assertDatabaseCount('finance_entry_revisions', 4);
     }
 }

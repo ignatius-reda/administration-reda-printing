@@ -96,7 +96,7 @@ class FinanceService
                     'interest' => (int) $e->interest,
                     'fee' => (int) $e->fee,
                     'delta' => $e->adjust_delta !== null ? (int) $e->adjust_delta : null,
-                    'evidence_url' => $e->evidence_path ? '/storage/'.$e->evidence_path : null,
+                    'evidence_url' => $e->evidence_path ? route('finance.entries.evidence', $e->id, false) : null,
                     'notes' => $e->notes ?? '',
                     'active' => (bool) $e->is_active,
                     'reason' => $e->last_reason ?? '',
@@ -164,11 +164,13 @@ class FinanceService
     }
 
     /**
+     * Call within the ledger write transaction so these locks remain held until commit.
+     *
      * @return array{balance: int, min: int}
      */
     public function loanProjection(int $loanId, ?array $candidate = null, ?int $openingOverride = null): array
     {
-        $loan = Loan::query()->findOrFail($loanId);
+        $loan = Loan::query()->lockForUpdate()->findOrFail($loanId);
         $balance = $openingOverride ?? (int) $loan->opening_balance;
         $min = $balance;
 
@@ -178,6 +180,7 @@ class FinanceService
             ->when($candidate && isset($candidate['id']), fn ($q) => $q->where('id', '!=', $candidate['id']))
             ->orderBy('entry_date')
             ->orderBy('id')
+            ->lockForUpdate()
             ->get()
             ->map(fn (FinanceEntry $e) => [
                 'date' => $e->entry_date->toDateString(),

@@ -16,18 +16,18 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class OrderController extends Controller
 {
-    public function __construct(private readonly OrderCalculationService $calc)
-    {
-    }
+    public function __construct(private readonly OrderCalculationService $calc) {}
 
     public function index(Request $request): Response
     {
+        $request->validate(['q' => ['nullable', 'string', 'max:200']]);
         $segment = in_array($request->query('segment'), ['broker', 'real'], true)
             ? $request->query('segment')
             : 'broker';
@@ -190,11 +190,11 @@ class OrderController extends Controller
             'details.*.title' => ['nullable', 'string', 'max:200'],
             'details.*.paper_size' => ['nullable', 'string', 'max:100'],
             'details.*.paper_type' => ['nullable', 'string', 'max:100'],
-            'details.*.quantity' => ['nullable', 'numeric', 'min:0'],
+            'details.*.quantity' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
             'details.*.color' => ['nullable', 'string', 'max:80'],
             'details.*.banner_material' => ['nullable', 'string', 'max:80'],
-            'details.*.length_m' => ['nullable', 'numeric', 'min:0'],
-            'details.*.width_m' => ['nullable', 'numeric', 'min:0'],
+            'details.*.length_m' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
+            'details.*.width_m' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'details.*.finishing' => ['nullable', 'string', 'max:150'],
             'details.*.machine' => ['nullable', 'string', 'max:120'],
             'details.*.druk' => ['nullable', 'string', 'max:120'],
@@ -337,16 +337,37 @@ class OrderController extends Controller
             'quantity_unit' => ['nullable', 'string', 'max:30'],
             'due_date' => ['required', 'date'],
             'print_completed_date' => ['nullable', 'date'],
-            'extra_cost' => ['nullable', 'integer', 'min:0'],
-            'discount' => ['nullable', 'integer', 'min:0'],
+            'extra_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'discount' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'ppn_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'material_cost' => ['nullable', 'integer', 'min:0'],
-            'other_cost' => ['nullable', 'integer', 'min:0'],
-            'calculation' => ['nullable', 'array'],
-            'items' => ['nullable', 'array'],
-            'dp_amount' => ['nullable', 'integer', 'min:0'],
+            'material_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'other_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'calculation' => [Rule::excludeIf($order->segment !== 'real'), 'required', 'array:rows,mode,nilai'],
+            'calculation.rows' => ['sometimes', 'required', 'array', 'list', 'min:1', 'max:100'],
+            'calculation.rows.*' => ['required', 'array:nama,satuan,qty,harga'],
+            'calculation.rows.*.nama' => ['required', 'string', 'max:255'],
+            'calculation.rows.*.satuan' => ['nullable', 'string', 'max:30'],
+            'calculation.rows.*.qty' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
+            'calculation.rows.*.harga' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
+            'calculation.mode' => ['sometimes', 'required', 'in:persen,rupiah'],
+            'calculation.nilai' => ['sometimes', 'required', 'numeric', 'min:0', 'max:1000000000000'],
+            'items' => [Rule::excludeIf($order->segment === 'real'), 'required', 'array', 'list', 'min:1', 'max:100'],
+            'items.*' => ['required', 'array:item_type,description,qty,unit,unit_price,folds,calc_mode,components_json,fixed_cost'],
+            'items.*.item_type' => ['nullable', 'string', 'max:30'],
+            'items.*.description' => ['nullable', 'string', 'max:255'],
+            'items.*.qty' => ['required', 'numeric', 'gt:0', 'max:1000000000'],
+            'items.*.unit' => ['nullable', 'string', 'max:30'],
+            'items.*.unit_price' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'items.*.folds' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'items.*.calc_mode' => ['nullable', 'in:unit,sum,fixed,direct'],
+            'items.*.fixed_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'items.*.components_json' => ['nullable', 'array', 'list', 'max:20'],
+            'items.*.components_json.*' => ['required', 'array:name,value'],
+            'items.*.components_json.*.name' => ['required', 'string', 'max:50'],
+            'items.*.components_json.*.value' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
+            'dp_amount' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'payment_account_id' => ['nullable', 'exists:finance_accounts,id'],
-            'payment_date' => ['nullable', 'date'],
+            'payment_date' => ['nullable', 'date', 'before_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()],
             'payment_request_id' => ['nullable', 'string', 'max:100'],
             'confirm_duplicate' => ['nullable', 'boolean'],
         ]);
@@ -429,6 +450,12 @@ class OrderController extends Controller
                 throw ValidationException::withMessages(['items' => 'Isi minimal satu baris tagihan.']);
             }
 
+            $extra = (int) ($data['extra_cost'] ?? 0);
+            $discount = (int) ($data['discount'] ?? 0);
+            if ($discount > $subtotal + $extra) {
+                throw ValidationException::withMessages(['discount' => 'Diskon tidak boleh melebihi subtotal ditambah biaya tambahan.']);
+            }
+
             $order->invoiceItems()->delete();
             foreach ($preparedItems as $item) {
                 $order->invoiceItems()->create($item);
@@ -448,8 +475,6 @@ class OrderController extends Controller
                 );
             }
 
-            $extra = (int) ($data['extra_cost'] ?? 0);
-            $discount = (int) ($data['discount'] ?? 0);
             $ppn = (float) ($data['ppn_percent'] ?? 0);
             $dpp = ($subtotal + $extra) - $discount;
             $ppnRp = (int) round($dpp * $ppn / 100);
@@ -506,7 +531,7 @@ class OrderController extends Controller
         $data = $request->validate([
             'amount' => ['required', 'integer', 'min:1', 'max:1000000000000'],
             'account_id' => ['required', 'exists:finance_accounts,id'],
-            'payment_date' => ['required', 'date', 'before_or_equal:today'],
+            'payment_date' => ['required', 'date', 'before_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()],
             'method' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'request_id' => ['nullable', 'string', 'max:100'],

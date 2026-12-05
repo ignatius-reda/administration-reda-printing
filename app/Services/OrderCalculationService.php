@@ -10,7 +10,9 @@ use Illuminate\Validation\ValidationException;
 class OrderCalculationService
 {
     public const LIPAT_BATAS = 3000;
+
     public const LIPAT_FIX = 150000;
+
     public const LIPAT_DRUK = 10;
 
     public function nextJobNumber(): string
@@ -136,6 +138,9 @@ class OrderCalculationService
         }
 
         $total = (int) round($fixed + ($price * ($mode === 'direct' ? 1 : $qty)));
+        if (mb_strlen($formula) > 255) {
+            throw ValidationException::withMessages(['items' => 'Ringkas nama komponen harga agar rumus maksimal 255 karakter.']);
+        }
         if ($total <= 0 || $total > 1_000_000_000_000) {
             throw ValidationException::withMessages(['items' => 'Total baris tagihan harus positif dan maksimal 1 triliun.']);
         }
@@ -175,7 +180,11 @@ class OrderCalculationService
             if ($nama === '' || $qty <= 0 || $harga < 0) {
                 throw ValidationException::withMessages(['calculation' => 'Lengkapi nama, jumlah positif, dan harga komponen biaya.']);
             }
-            $biaya += (int) round($qty * $harga);
+            $lineCost = $qty * $harga;
+            if (! is_finite($lineCost) || $lineCost > 1e12 || $biaya + $lineCost > 1e12) {
+                throw ValidationException::withMessages(['calculation' => 'Total biaya produksi maksimal 1 triliun.']);
+            }
+            $biaya += (int) round($lineCost);
             $rows[] = ['nama' => $nama, 'satuan' => $satuan, 'qty' => $qty, 'harga' => $harga];
         }
 
@@ -184,10 +193,14 @@ class OrderCalculationService
             throw ValidationException::withMessages(['calculation' => 'Mode keuntungan tidak valid.']);
         }
         $nilai = max(0, (float) ($input['nilai'] ?? 0));
-        $keuntungan = (int) round($mode === 'persen' ? ($biaya * $nilai / 100) : $nilai);
+        $profit = $mode === 'persen' ? ($biaya * $nilai / 100) : $nilai;
+        if (! is_finite($profit) || $profit > 1e12) {
+            throw ValidationException::withMessages(['calculation' => 'Keuntungan maksimal 1 triliun.']);
+        }
+        $keuntungan = (int) round($profit);
         $total = $biaya + $keuntungan;
-        if ($total <= 0) {
-            throw ValidationException::withMessages(['calculation' => 'Harga jual harus lebih dari nol.']);
+        if (! is_finite((float) $biaya) || $biaya < 0 || $biaya > 1e12 || ! is_finite((float) $total) || $total <= 0 || $total > 1e12) {
+            throw ValidationException::withMessages(['calculation' => 'Biaya dan harga jual harus valid, positif, dan maksimal 1 triliun.']);
         }
 
         return [

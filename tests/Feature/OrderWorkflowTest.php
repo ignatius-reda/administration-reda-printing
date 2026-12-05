@@ -138,4 +138,52 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame(600000, (int) $order->material_cost);
         $this->assertSame(300000, (int) $order->margin);
     }
+
+    public function test_invoice_discount_cannot_make_totals_negative_or_write_a_payment(): void
+    {
+        foreach (['broker', 'real'] as $segment) {
+            $order = Order::create([
+                'job_no' => 'DISCOUNT-'.$segment,
+                'customer_name' => 'Customer',
+                'segment' => $segment,
+                'title' => 'Buku',
+                'entry_date' => now('Asia/Jakarta')->toDateString(),
+                'subtotal' => 10000,
+                'total' => 10000,
+                'remaining' => 10000,
+            ]);
+            $originalItem = $order->invoiceItems()->create([
+                'line_no' => 1, 'item_type' => 'Cetak', 'description' => 'Item tersimpan',
+                'qty' => 1, 'unit_price' => 10000, 'subtotal' => 10000,
+            ]);
+            $before = $order->fresh()->toArray();
+            $payload = [
+                'due_date' => now('Asia/Jakarta')->addWeek()->toDateString(),
+                'extra_cost' => 5000,
+                'discount' => 15001,
+                'ppn_percent' => 10,
+                'items' => [['item_type' => 'Cetak', 'description' => 'Item baru', 'qty' => 1, 'unit_price' => 10000]],
+                'quantity_count' => 1,
+                'calculation' => ['rows' => [['nama' => 'Bahan', 'qty' => 1, 'harga' => 10000]], 'mode' => 'rupiah', 'nilai' => 0],
+                'dp_amount' => 1000,
+                'payment_account_id' => FinanceAccount::firstOrFail()->id,
+                'payment_date' => now('Asia/Jakarta')->toDateString(),
+            ];
+
+            $this->putJson('/invoices/'.$order->id, $payload)->assertUnprocessable()->assertJsonValidationErrors('discount');
+            $this->assertSame($before, $order->fresh()->toArray());
+            $this->assertDatabaseHas('invoice_items', ['id' => $originalItem->id, 'description' => 'Item tersimpan']);
+            $this->assertSame(1, $order->invoiceItems()->count());
+            $this->assertDatabaseCount('payments', 0);
+
+            $payload['dp_amount'] = 0;
+            $payload['discount'] = 15000;
+            $this->put('/invoices/'.$order->id, $payload)->assertSessionHasNoErrors();
+            $this->assertSame(0, (int) $order->fresh()->total);
+
+            $payload['discount'] = 12000;
+            $this->put('/invoices/'.$order->id, $payload)->assertSessionHasNoErrors();
+            $this->assertSame(3300, (int) $order->fresh()->total);
+        }
+    }
 }

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Backup harian database MySQL Reda Printing + file bukti (storage/app/public) menjadi satu arsip ZIP.
+    Backup harian database MySQL Reda Printing + storage publik dan bukti privat menjadi satu arsip ZIP.
 .EXAMPLE
     .\scripts\backup-reda-printing.ps1
     .\scripts\backup-reda-printing.ps1 -BackupDir "D:\Backup-RedaPrinting" -KeepDays 60
@@ -106,6 +106,11 @@ try {
     if (Test-Path $publicStorage) {
         $destFiles = Join-Path $stagingDir "storage_public"
         Copy-Item -Path $publicStorage -Destination $destFiles -Recurse -Force
+    }
+
+    $privateEvidence = Join-Path $ProjectRoot "storage\app\private\finance-evidence"
+    if (Test-Path $privateEvidence) {
+        Copy-Item -LiteralPath $privateEvidence -Destination (Join-Path $stagingDir "finance_evidence_private") -Recurse -Force
     }
 
     # 4. Kompres menjadi satu arsip ZIP

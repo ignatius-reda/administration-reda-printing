@@ -14,7 +14,9 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -25,11 +27,15 @@ class FinanceController extends Controller
     public function __construct(
         private readonly FinanceService $finance,
         private readonly OrderCalculationService $orders,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): Response
     {
+        $request->validate([
+            'period' => ['nullable', 'in:today,last,month,custom,week'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $today = Carbon::now('Asia/Jakarta');
         $start = $this->finance->startDate();
         $period = (string) $request->query('period', 'week');
@@ -82,19 +88,19 @@ class FinanceController extends Controller
             'category' => ['nullable', 'string', 'max:100'],
             'supplier' => ['nullable', 'string', 'max:150'],
             'amount' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
-            'principal' => ['nullable', 'integer', 'min:0'],
-            'interest' => ['nullable', 'integer', 'min:0'],
-            'fee' => ['nullable', 'integer', 'min:0'],
-            'salary_base' => ['nullable', 'integer', 'min:0'],
-            'salary_extra' => ['nullable', 'integer', 'min:0'],
-            'salary_deduction' => ['nullable', 'integer', 'min:0'],
+            'principal' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'interest' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'fee' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'salary_base' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'salary_extra' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'salary_deduction' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'period_from' => ['nullable', 'date'],
             'period_to' => ['nullable', 'date'],
             'next_due_date' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'request_id' => ['nullable', 'string', 'max:100'],
             'confirm_duplicate' => ['nullable', 'boolean'],
-            'evidence' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:4096'],
+            'evidence' => [Rule::prohibitedIf($request->input('kind') === 'CUSTOMER'), 'nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'extensions:jpg,jpeg,png,webp,pdf', 'max:4096'],
         ]);
 
         $actor = $request->user()?->name ?? 'Admin';
@@ -198,75 +204,100 @@ class FinanceController extends Controller
                 $fee = (int) ($data['fee'] ?? 0);
                 $amount = $principal + $interest + $fee;
                 $category = 'Cicilan pinjaman';
-                $proj = $this->finance->loanProjection((int) $data['loan_id'], [
-                    'date' => $data['entry_date'],
-                    'kind' => 'LOAN_PAY',
-                    'amount' => $amount,
-                    'principal' => $principal,
-                    'active' => true,
-                ]);
-                if ($proj['min'] < 0) {
-                    throw ValidationException::withMessages(['principal' => 'Pembayaran pokok melebihi sisa utang pinjaman.']);
-                }
             }
         }
 
-        if ($amount <= 0) {
-            throw ValidationException::withMessages(['amount' => 'Nominal transaksi harus lebih dari nol.']);
+        if ($amount <= 0 || $amount > 1e12) {
+            throw ValidationException::withMessages(['amount' => 'Nominal transaksi harus positif dan maksimal 1 triliun.']);
         }
 
         $evidencePath = $request->hasFile('evidence')
-            ? $request->file('evidence')->store('finance-evidence', 'public')
+            ? $request->file('evidence')->store('finance-evidence', 'local')
             : null;
 
-        DB::transaction(function () use ($data, $kind, $amount, $category, $evidencePath, $reqId, $actor) {
-            $entry = FinanceEntry::create([
-                'entry_uuid' => (string) Str::uuid(),
-                'kind' => $kind,
-                'entry_date' => $data['entry_date'],
-                'account_id' => (int) $data['account_id'],
-                'target_account_id' => ! empty($data['target_account_id']) ? (int) $data['target_account_id'] : null,
-                'order_id' => ! empty($data['order_id']) ? (int) $data['order_id'] : null,
-                'employee_id' => ! empty($data['employee_id']) ? (int) $data['employee_id'] : null,
-                'loan_id' => ! empty($data['loan_id']) ? (int) $data['loan_id'] : null,
-                'description' => $data['description'],
-                'category' => $category ?: 'Lainnya',
-                'supplier' => $data['supplier'] ?? null,
-                'amount' => $amount,
-                'principal' => (int) ($data['principal'] ?? 0),
-                'interest' => (int) ($data['interest'] ?? 0),
-                'fee' => (int) ($data['fee'] ?? 0),
-                'salary_base' => (int) ($data['salary_base'] ?? 0),
-                'salary_extra' => (int) ($data['salary_extra'] ?? 0),
-                'salary_deduction' => (int) ($data['salary_deduction'] ?? 0),
-                'period_from' => $data['period_from'] ?? null,
-                'period_to' => $data['period_to'] ?? null,
-                'next_due_date' => $data['next_due_date'] ?? null,
-                'evidence_path' => $evidencePath,
-                'notes' => $data['notes'] ?? null,
-                'is_active' => true,
-                'revision' => 1,
-                'request_id' => $reqId,
-                'last_reason' => 'Pencatatan awal',
-                'actor_name' => $actor,
-            ]);
+        try {
+            DB::transaction(function () use ($data, $kind, $amount, $category, $evidencePath, $reqId, $actor) {
+                if (! empty($data['loan_id'])) {
+                    // All loan writers lock the parent before reading or changing its ledger.
+                    Loan::query()->lockForUpdate()->findOrFail($data['loan_id']);
+                }
+                if ($kind === 'LOAN_PAY') {
+                    $proj = $this->finance->loanProjection((int) $data['loan_id'], [
+                        'date' => $data['entry_date'],
+                        'kind' => $kind,
+                        'amount' => $amount,
+                        'principal' => (int) ($data['principal'] ?? 0),
+                        'active' => true,
+                    ]);
+                    if ($proj['min'] < 0) {
+                        throw ValidationException::withMessages(['principal' => 'Pembayaran pokok melebihi sisa utang pinjaman.']);
+                    }
+                }
 
-            if ($kind === 'LOAN_PAY' && ! empty($data['next_due_date'])) {
-                Loan::query()->where('id', $data['loan_id'])->update(['next_due_date' => $data['next_due_date']]);
+                $entry = FinanceEntry::create([
+                    'entry_uuid' => (string) Str::uuid(),
+                    'kind' => $kind,
+                    'entry_date' => $data['entry_date'],
+                    'account_id' => (int) $data['account_id'],
+                    'target_account_id' => ! empty($data['target_account_id']) ? (int) $data['target_account_id'] : null,
+                    'order_id' => ! empty($data['order_id']) ? (int) $data['order_id'] : null,
+                    'employee_id' => ! empty($data['employee_id']) ? (int) $data['employee_id'] : null,
+                    'loan_id' => ! empty($data['loan_id']) ? (int) $data['loan_id'] : null,
+                    'description' => $data['description'],
+                    'category' => $category ?: 'Lainnya',
+                    'supplier' => $data['supplier'] ?? null,
+                    'amount' => $amount,
+                    'principal' => (int) ($data['principal'] ?? 0),
+                    'interest' => (int) ($data['interest'] ?? 0),
+                    'fee' => (int) ($data['fee'] ?? 0),
+                    'salary_base' => (int) ($data['salary_base'] ?? 0),
+                    'salary_extra' => (int) ($data['salary_extra'] ?? 0),
+                    'salary_deduction' => (int) ($data['salary_deduction'] ?? 0),
+                    'period_from' => $data['period_from'] ?? null,
+                    'period_to' => $data['period_to'] ?? null,
+                    'next_due_date' => $data['next_due_date'] ?? null,
+                    'evidence_path' => $evidencePath,
+                    'notes' => $data['notes'] ?? null,
+                    'is_active' => true,
+                    'revision' => 1,
+                    'request_id' => $reqId,
+                    'last_reason' => 'Pencatatan awal',
+                    'actor_name' => $actor,
+                ]);
+
+                if ($kind === 'LOAN_PAY' && ! empty($data['next_due_date'])) {
+                    Loan::query()->where('id', $data['loan_id'])->update(['next_due_date' => $data['next_due_date']]);
+                }
+
+                DB::table('finance_entry_revisions')->insert([
+                    'finance_entry_id' => $entry->id,
+                    'revision' => 1,
+                    'request_id' => $reqId,
+                    'snapshot_json' => json_encode($entry->toArray()),
+                    'reason' => 'Pencatatan awal',
+                    'actor_name' => $actor,
+                    'created_at' => now(),
+                ]);
+            });
+        } catch (\Throwable $exception) {
+            if ($evidencePath !== null) {
+                Storage::disk('local')->delete($evidencePath);
             }
-
-            DB::table('finance_entry_revisions')->insert([
-                'finance_entry_id' => $entry->id,
-                'revision' => 1,
-                'request_id' => $reqId,
-                'snapshot_json' => json_encode($entry->toArray()),
-                'reason' => 'Pencatatan awal',
-                'actor_name' => $actor,
-                'created_at' => now(),
-            ]);
-        });
+            throw $exception;
+        }
 
         return back()->with('success', 'Transaksi keuangan berhasil dicatat.');
+    }
+
+    public function downloadEvidence(FinanceEntry $entry): StreamedResponse
+    {
+        $path = $entry->evidence_path;
+        abort_unless(is_string($path) && preg_match('/\Afinance-evidence\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp|pdf)\z/', $path), 404);
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        return Storage::disk('local')->download($path, 'bukti-'.$entry->id.'.'.pathinfo($path, PATHINFO_EXTENSION), [
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     public function cancelEntry(Request $request, FinanceEntry $entry): RedirectResponse
@@ -275,19 +306,26 @@ class FinanceController extends Controller
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
-        if (! $entry->is_active) {
-            throw ValidationException::withMessages(['reason' => 'Transaksi sudah dibatalkan sebelumnya.']);
-        }
-
-        if ($entry->loan_id) {
-            $proj = $this->finance->loanProjection($entry->loan_id, ['id' => $entry->id, 'active' => false]);
-            if ($proj['min'] < 0) {
-                throw ValidationException::withMessages(['reason' => 'Pembatalan ini membuat sisa pokok pinjaman menjadi negatif.']);
-            }
-        }
-
         $actor = $request->user()?->name ?? 'Admin';
         DB::transaction(function () use ($entry, $data, $actor) {
+            $loanId = $entry->loan_id;
+            if ($loanId) {
+                Loan::query()->lockForUpdate()->findOrFail($loanId);
+            }
+            $entry = FinanceEntry::query()->lockForUpdate()->findOrFail($entry->id);
+            if ($entry->loan_id !== $loanId) {
+                throw ValidationException::withMessages(['reason' => 'Transaksi berubah. Muat ulang halaman sebelum membatalkan.']);
+            }
+            if (! $entry->is_active) {
+                throw ValidationException::withMessages(['reason' => 'Transaksi sudah dibatalkan sebelumnya.']);
+            }
+            if ($entry->loan_id) {
+                $proj = $this->finance->loanProjection($entry->loan_id, ['id' => $entry->id, 'active' => false]);
+                if ($proj['min'] < 0) {
+                    throw ValidationException::withMessages(['reason' => 'Pembatalan ini membuat sisa pokok pinjaman menjadi negatif.']);
+                }
+            }
+
             $nextRev = (int) $entry->revision + 1;
             $entry->update([
                 'is_active' => false,
@@ -419,10 +457,10 @@ class FinanceController extends Controller
         if ($entity === 'account') {
             $data = $request->validate([
                 'name' => ['required', 'string', 'max:150'],
-                'opening_balance' => ['nullable', 'integer', 'min:0'],
+                'opening_balance' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             ]);
             FinanceAccount::create([
-                'code' => strtoupper(Str::slug($data['name'])).'-'.strtoupper(Str::random(4)),
+                'code' => strtoupper(Str::substr(Str::slug($data['name']), 0, 55)).'-'.strtoupper(Str::random(4)),
                 'name' => $data['name'],
                 'opening_balance' => $data['opening_balance'] ?? null,
                 'is_active' => true,
@@ -433,7 +471,7 @@ class FinanceController extends Controller
             $data = $request->validate([
                 'name' => ['required', 'string', 'max:150'],
                 'position' => ['nullable', 'string', 'max:100'],
-                'base_salary' => ['required', 'integer', 'min:0'],
+                'base_salary' => ['required', 'integer', 'min:0', 'max:1000000000000'],
             ]);
             Employee::create([
                 'name' => $data['name'],
@@ -447,8 +485,8 @@ class FinanceController extends Controller
             $data = $request->validate([
                 'name' => ['required', 'string', 'max:150'],
                 'lender' => ['required', 'string', 'max:150'],
-                'opening_balance' => ['required', 'integer', 'min:0'],
-                'installment' => ['nullable', 'integer', 'min:0'],
+                'opening_balance' => ['required', 'integer', 'min:0', 'max:1000000000000'],
+                'installment' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
                 'next_due_date' => ['nullable', 'date'],
                 'notes' => ['nullable', 'string', 'max:1000'],
             ]);
@@ -472,6 +510,10 @@ class FinanceController extends Controller
 
     public function exportCsv(Request $request): StreamedResponse
     {
+        $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $start = $this->finance->startDate();
         $today = Carbon::now('Asia/Jakarta')->toDateString();
         $from = (string) $request->query('from', $start);
@@ -481,11 +523,19 @@ class FinanceController extends Controller
         $filename = "keuangan-reda-printing-{$report['from']}-sd-{$report['to']}.csv";
 
         return response()->streamDownload(function () use ($report) {
+            $csvCell = static function (mixed $value): mixed {
+                // Keep risky spreadsheet cells as text; leave actual numeric amounts unchanged.
+                if (is_string($value) && preg_match('/\A(?:[\x00-\x20\p{Z}\p{Cf}]*[=+\-@＝＋－＠]|[\t\r\n])/u', $value)) {
+                    return "\t".$value;
+                }
+
+                return $value;
+            };
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Rekening', 'Job', 'Nominal', 'Status', 'Catatan']);
+            fputcsv($out, ['Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Rekening', 'Job', 'Nominal', 'Status', 'Catatan'], escape: '');
             foreach ($report['transactions'] as $tx) {
-                fputcsv($out, [
+                fputcsv($out, array_map($csvCell, [
                     $tx['date'],
                     $tx['kind'],
                     $tx['category'],
@@ -495,7 +545,7 @@ class FinanceController extends Controller
                     $tx['amount'],
                     $tx['active'] ? 'Aktif' : 'Dibatalkan',
                     $tx['notes'],
-                ]);
+                ]), escape: '');
             }
             fclose($out);
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
