@@ -1,6 +1,5 @@
 import {
     Badge,
-    BentoCell,
     Button,
     Card,
     CardInset,
@@ -406,7 +405,7 @@ export default function FinanceIndex({ period, report }: Props) {
                         Operasional {formatRp(report.summary.operational)} · Utang {formatRp(report.summary.debt)}
                     </div>
                 </Card>
-                <BentoCell surface="contrast" className="p-5">
+                <div className="flex flex-col justify-between rounded-[var(--radius-card)] border border-transparent bg-ink p-5 text-canvas shadow-[var(--shadow-card)]">
                     <div className="flex items-center justify-between text-[12.5px] font-medium opacity-75">
                         <span>Saldo akhir tercatat</span>
                         <span className="h-2 w-2 rounded-full bg-accent" />
@@ -415,7 +414,7 @@ export default function FinanceIndex({ period, report }: Props) {
                         {formatRp(report.summary.balance)}
                     </div>
                     <div className="mt-1 text-[12px] opacity-75">Perubahan bersih {formatRp(report.summary.net)}</div>
-                </BentoCell>
+                </div>
             </div>
 
             {/* Accounts & Categories */}

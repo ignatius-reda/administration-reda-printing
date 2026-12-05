@@ -20,6 +20,7 @@ class AuthenticatedSessionController extends Controller
     {
         return Inertia::render('auth/login', [
             'canResetPassword' => Route::has('password.request'),
+            'googleEnabled' => filled(config('services.google.client_id')) && filled(config('services.google.client_secret')),
             'status' => $request->session()->get('status'),
         ]);
     }
