@@ -1,32 +1,35 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" data-theme="light" data-accent="blue">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <title inertia>{{ config('app.name', 'Reda Printing') }}</title>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
 
-        <script>
-            (function () {
-                try {
-                    var t = localStorage.getItem('reda_dc_theme');
-                    if (t === 'dark' || t === 'light') {
-                        document.documentElement.setAttribute('data-theme', t);
-                    }
-                    var a = localStorage.getItem('reda_dc_accent');
-                    if (a === 'blue' || a === 'ink') {
-                        document.documentElement.setAttribute('data-accent', a);
-                    }
-                } catch (e) {}
-            })();
-        </script>
+    <title inertia>{{ config('app.name', 'Reda Printing') }}</title>
 
-        @routes
-        @viteReactRefresh
-        @vite(['resources/js/app.tsx', "resources/js/pages/{$page['component']}.tsx"])
-        @inertiaHead
-    </head>
-    <body class="font-sans antialiased">
-        @inertia
-    </body>
+    <script>
+    (function() {
+        try {
+            var t = localStorage.getItem('reda_dc_theme');
+            if (t === 'dark' || t === 'light') {
+                document.documentElement.setAttribute('data-theme', t);
+            }
+            var a = localStorage.getItem('reda_dc_accent');
+            if (a === 'blue' || a === 'ink') {
+                document.documentElement.setAttribute('data-accent', a);
+            }
+        } catch (e) {}
+    })();
+    </script>
+
+    @routes
+    @viteReactRefresh
+    @vite(['resources/js/app.tsx', "resources/js/pages/{$page['component']}.tsx"])
+    @inertiaHead
+</head>
+
+<body class="font-sans antialiased">
+    @inertia
+</body>
+
 </html>

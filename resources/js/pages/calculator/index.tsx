@@ -244,6 +244,15 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
         );
     }
 
+    function applyPreset(presetId: string) {
+        const p = presets.find((x) => String(x.id) === presetId);
+        if (!p?.config_json) return;
+        setFields((prev) => ({ ...prev, ...(p.config_json.fields ?? {}) }));
+        if (p.config_json.persen !== undefined) setPersen(p.config_json.persen);
+        if (p.config_json.bulat !== undefined) setBulat(p.config_json.bulat);
+        toast.success(`Preset "${p.name}" diterapkan.`);
+    }
+
     function applyPaper(target: 'isi' | 'cover', paperId: string) {
         const p = papers.find((x) => String(x.id) === paperId);
         if (!p) return;
@@ -251,6 +260,8 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
         if (target === 'isi') setIsi(val);
         else setCover(val);
     }
+
+    const modePresets = useMemo(() => presets.filter((p) => p.mode === mode), [presets, mode]);
 
     function handleTabChange(next: ViewTab) {
         if (next === 'lengkap' || next === 'ongkos') {
@@ -368,9 +379,29 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                 <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
                     <div className="flex flex-col gap-4">
                         <Card className="p-5 sm:p-6">
-                            <h2 className="mb-3.5 text-[16px] font-semibold tracking-[-0.02em] text-ink">
-                                {mode === 'lengkap' ? 'Penawaran Lengkap (Terima Jadi)' : 'Ongkos Cetak Tanpa Kertas (Broker)'}
-                            </h2>
+                            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                                <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">
+                                    {mode === 'lengkap' ? 'Penawaran Lengkap (Terima Jadi)' : 'Ongkos Cetak Tanpa Kertas (Broker)'}
+                                </h2>
+                                {modePresets.length > 0 && (
+                                    <Select
+                                        defaultValue=""
+                                        onChange={(e) => {
+                                            if (e.target.value) applyPreset(e.target.value);
+                                            e.target.value = '';
+                                        }}
+                                        className="h-9 w-auto min-w-[200px] text-[12.5px]"
+                                    >
+                                        <option value="">Terapkan preset tarif...</option>
+                                        {modePresets.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.name}
+                                                {p.is_default ? ' (Default)' : ''}
+                                            </option>
+                                        ))}
+                                    </Select>
+                                )}
+                            </div>
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Nama pekerjaan *</span>
@@ -383,6 +414,14 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Pelanggan</span>
                                     <Input value={pelanggan} onChange={(e) => setPelanggan(e.target.value)} />
+                                </label>
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Telepon / WA</span>
+                                    <Input
+                                        value={telepon}
+                                        onChange={(e) => setTelepon(e.target.value)}
+                                        placeholder="08xxxxxxxxxx"
+                                    />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Satuan produk *</span>
@@ -411,6 +450,17 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                     />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                    <span>Diskon (Rp)</span>
+                                    <Input
+                                        type="number"
+                                        min={0}
+                                        step="any"
+                                        value={diskon}
+                                        onChange={(e) => setDiskon(Number(e.target.value))}
+                                        className="tabular-nums"
+                                    />
+                                </label>
+                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Pembulatan unit</span>
                                     <Select value={bulat} onChange={(e) => setBulat(Number(e.target.value))}>
                                         <option value={0}>Tanpa pembulatan</option>
@@ -423,127 +473,340 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                         </Card>
 
                         {mode === 'lengkap' ? (
-                            <Card className="p-5 sm:p-6">
-                                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Kertas, Plat, &amp; Cetak Isi</h3>
-                                    {papers.length > 0 && (
-                                        <Select
-                                            defaultValue=""
-                                            onChange={(e) => applyPaper('isi', e.target.value)}
-                                            className="h-9 w-auto min-w-[200px] text-[12.5px]"
-                                        >
-                                            <option value="">Pakai kertas tersimpan...</option>
-                                            {papers.map((p) => (
-                                                <option key={p.id} value={p.id}>
-                                                    {p.name} ({p.gsm} gsm)
-                                                </option>
-                                            ))}
-                                        </Select>
-                                    )}
-                                </div>
-                                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                                    {[
-                                        ['bahan', 'Set bahan'],
-                                        ['halaman', 'Halaman isi'],
-                                        ['perLembar', 'Hal / lembar'],
-                                        ['up', 'Up / plano'],
-                                        ['plat', 'Jumlah plat'],
-                                        ['hargaPlat', 'Harga / plat'],
-                                        ['cetak', 'Ongkos cetak'],
-                                        ['druk', 'Tarif druk'],
-                                    ].map(([k, lbl]) => (
-                                        <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
-                                            <span>{lbl}</span>
-                                            <Input
-                                                type="number"
-                                                step="any"
-                                                value={fields[k] ?? 0}
-                                                onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
-                                                className="tabular-nums"
-                                            />
-                                        </label>
-                                    ))}
-                                </div>
-                                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-hairline pt-4 sm:grid-cols-4">
-                                    {[
-                                        ['panjang', 'Plano P (cm)'],
-                                        ['lebar', 'Plano L (cm)'],
-                                        ['gsm', 'Gramasi (gsm)'],
-                                        ['harga', 'Harga (Rp/kg)'],
-                                    ].map(([k, lbl]) => (
-                                        <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
-                                            <span>{lbl}</span>
-                                            <Input
-                                                type="number"
-                                                step="any"
-                                                value={isi[k] ?? 0}
-                                                onChange={(e) => setIsi({ ...isi, [k]: Number(e.target.value) })}
-                                                className="tabular-nums"
-                                            />
-                                        </label>
-                                    ))}
-                                </div>
-                            </Card>
-                        ) : (
-                            <Card className="p-5 sm:p-6">
-                                <div className="mb-3.5 flex items-center justify-between">
-                                    <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Komponen Plat &amp; Ongkos</h3>
-                                    <Button
-                                        size="sm"
-                                        pill
-                                        variant="tinted"
-                                        onClick={() =>
-                                            setPlats([
-                                                ...plats,
-                                                { oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
-                                            ])
-                                        }
-                                    >
-                                        <Plus size={14} weight="bold" />
-                                        <span>Komponen</span>
-                                    </Button>
-                                </div>
-                                <div className="flex flex-col gap-3">
-                                    {plats.map((p, i) => (
-                                        <CardInset key={i} className="grid grid-cols-2 gap-2.5 p-3.5 sm:grid-cols-4">
-                                            {[
-                                                ['oplah', 'Oplah'],
-                                                ['plat', 'Plat / keteran'],
-                                                ['set', 'Jml keteran'],
-                                                ['harga', 'Harga plat'],
-                                                ['cetak', 'Ongkos cetak'],
-                                                ['lipat', 'Faktor lipat'],
-                                                ['tarif', 'Tarif lipat'],
-                                            ].map(([k, lbl]) => (
-                                                <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
-                                                    <span>{lbl}</span>
-                                                    <Input
-                                                        type="number"
-                                                        value={Number(p[k] ?? 0)}
-                                                        onChange={(e) =>
-                                                            setPlats(plats.map((row, idx) => (idx === i ? { ...row, [k]: Number(e.target.value) } : row)))
-                                                        }
-                                                        className="tabular-nums"
-                                                    />
-                                                </label>
-                                            ))}
-                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
-                                                <span>Penyedia plat</span>
-                                                <Select
-                                                    value={String(p.owner ?? 'reda')}
-                                                    onChange={(e) =>
-                                                        setPlats(plats.map((row, idx) => (idx === i ? { ...row, owner: e.target.value } : row)))
-                                                    }
-                                                >
-                                                    <option value="reda">Reda Printing</option>
-                                                    <option value="customer">Pelanggan</option>
-                                                </Select>
+                            <>
+                                <Card className="p-5 sm:p-6">
+                                    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Kertas, Plat, &amp; Cetak Isi</h3>
+                                        {papers.length > 0 && (
+                                            <Select
+                                                defaultValue=""
+                                                onChange={(e) => applyPaper('isi', e.target.value)}
+                                                className="h-9 w-auto min-w-[200px] text-[12.5px]"
+                                            >
+                                                <option value="">Pakai kertas tersimpan...</option>
+                                                {papers.map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.name} ({p.gsm} gsm)
+                                                    </option>
+                                                ))}
+                                            </Select>
+                                        )}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                                        {[
+                                            ['bahan', 'Set bahan'],
+                                            ['halaman', 'Halaman isi'],
+                                            ['perLembar', 'Hal / lembar'],
+                                            ['up', 'Up / plano'],
+                                            ['plat', 'Jumlah plat'],
+                                            ['hargaPlat', 'Harga / plat'],
+                                            ['cetak', 'Ongkos cetak'],
+                                            ['druk', 'Tarif druk'],
+                                            ['pengurang', 'Pengurang druk'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={fields[k] ?? 0}
+                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
                                             </label>
+                                        ))}
+                                    </div>
+                                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-hairline pt-4 sm:grid-cols-4">
+                                        {[
+                                            ['panjang', 'Plano P (cm)'],
+                                            ['lebar', 'Plano L (cm)'],
+                                            ['gsm', 'Gramasi (gsm)'],
+                                            ['harga', 'Harga (Rp/kg)'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={isi[k] ?? 0}
+                                                    onChange={(e) => setIsi({ ...isi, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                </Card>
+
+                                <Card className="p-5 sm:p-6">
+                                    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Kertas, Plat, &amp; Cetak Cover</h3>
+                                        {papers.length > 0 && (
+                                            <Select
+                                                defaultValue=""
+                                                onChange={(e) => applyPaper('cover', e.target.value)}
+                                                className="h-9 w-auto min-w-[200px] text-[12.5px]"
+                                            >
+                                                <option value="">Pakai kertas tersimpan...</option>
+                                                {papers.map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.name} ({p.gsm} gsm)
+                                                    </option>
+                                                ))}
+                                            </Select>
+                                        )}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                                        {[
+                                            ['cover', 'Jumlah bahan cover'],
+                                            ['perCover', 'Up / plano cover'],
+                                            ['platCover', 'Jumlah plat cover'],
+                                            ['hargaPlatCover', 'Harga / plat cover'],
+                                            ['cetakCover', 'Ongkos cetak cover'],
+                                            ['drukCover', 'Tarif druk cover'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={fields[k] ?? 0}
+                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-hairline pt-4 sm:grid-cols-4">
+                                        {[
+                                            ['panjang', 'Plano P (cm)'],
+                                            ['lebar', 'Plano L (cm)'],
+                                            ['gsm', 'Gramasi (gsm)'],
+                                            ['harga', 'Harga (Rp/kg)'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={cover[k] ?? 0}
+                                                    onChange={(e) => setCover({ ...cover, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                </Card>
+
+                                <Card className="p-5 sm:p-6">
+                                    <h3 className="mb-3.5 text-[15px] font-semibold tracking-[-0.015em] text-ink">
+                                        Finishing &amp; Pengiriman
+                                    </h3>
+                                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                                        {[
+                                            ['faktor', 'Faktor lipat'],
+                                            ['tarifLipat', 'Tarif lipat'],
+                                            ['tetap', 'Biaya tetap lipat'],
+                                            ['tinggi', 'Tinggi bending (cm)'],
+                                            ['tebal', 'Tebal buku (cm)'],
+                                            ['bending', 'Tarif bending'],
+                                            ['tinggiWrap', 'Tinggi wrapping (cm)'],
+                                            ['wrapping', 'Tarif wrapping'],
+                                            ['kirim', 'Biaya kirim (Rp)'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={fields[k] ?? 0}
+                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <p className="mt-2.5 text-[12px] text-ink-tertiary">
+                                        Biaya <strong className="font-medium text-ink-secondary">Komplit</strong> dihitung otomatis sebesar ½ dari biaya Lipat.
+                                    </p>
+                                </Card>
+                            </>
+                        ) : (
+                            <>
+                                <Card className="p-5 sm:p-6">
+                                    <div className="mb-3.5 flex items-center justify-between">
+                                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Komponen Plat &amp; Ongkos</h3>
+                                        <Button
+                                            size="sm"
+                                            pill
+                                            variant="tinted"
+                                            onClick={() =>
+                                                setPlats([
+                                                    ...plats,
+                                                    { oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+                                                ])
+                                            }
+                                        >
+                                            <Plus size={14} weight="bold" />
+                                            <span>Komponen</span>
+                                        </Button>
+                                    </div>
+                                    <div className="flex flex-col gap-3">
+                                        {plats.map((p, i) => (
+                                            <CardInset key={i} className="p-3.5">
+                                                <div className="mb-2.5 flex items-center justify-between">
+                                                    <span className="text-[12px] font-semibold text-ink">Komponen #{i + 1}</span>
+                                                    {plats.length > 1 && (
+                                                        <Button
+                                                            size="icon"
+                                                            variant="destructive"
+                                                            aria-label={`Hapus komponen ${i + 1}`}
+                                                            onClick={() => setPlats(plats.filter((_, idx) => idx !== i))}
+                                                        >
+                                                            <Trash size={14} />
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                                    {[
+                                                        ['oplah', 'Oplah'],
+                                                        ['plat', 'Plat / keteran'],
+                                                        ['set', 'Jml keteran'],
+                                                        ['harga', 'Harga plat'],
+                                                        ['cetak', 'Ongkos cetak'],
+                                                        ['lipat', 'Faktor lipat'],
+                                                        ['tarif', 'Tarif lipat'],
+                                                    ].map(([k, lbl]) => (
+                                                        <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                            <span>{lbl}</span>
+                                                            <Input
+                                                                type="number"
+                                                                value={Number(p[k] ?? 0)}
+                                                                onChange={(e) =>
+                                                                    setPlats(
+                                                                        plats.map((row, idx) =>
+                                                                            idx === i ? { ...row, [k]: Number(e.target.value) } : row,
+                                                                        ),
+                                                                    )
+                                                                }
+                                                                className="tabular-nums"
+                                                            />
+                                                        </label>
+                                                    ))}
+                                                    <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                        <span>Penyedia plat</span>
+                                                        <Select
+                                                            value={String(p.owner ?? 'reda')}
+                                                            onChange={(e) =>
+                                                                setPlats(
+                                                                    plats.map((row, idx) => (idx === i ? { ...row, owner: e.target.value } : row)),
+                                                                )
+                                                            }
+                                                        >
+                                                            <option value="reda">Reda Printing</option>
+                                                            <option value="customer">Pelanggan</option>
+                                                        </Select>
+                                                    </label>
+                                                </div>
+                                            </CardInset>
+                                        ))}
+                                    </div>
+                                </Card>
+
+                                <Card className="p-5 sm:p-6">
+                                    <h3 className="mb-3.5 text-[15px] font-semibold tracking-[-0.015em] text-ink">Druk &amp; Potong</h3>
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                        {[
+                                            ['druk', 'Tarif druk (>1.000)'],
+                                            ['berat', 'Berat potong (kg)'],
+                                            ['potong', 'Tarif potong (Rp/kg)'],
+                                        ].map(([k, lbl]) => (
+                                            <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>{lbl}</span>
+                                                <Input
+                                                    type="number"
+                                                    step="any"
+                                                    value={fields[k] ?? 0}
+                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                        ))}
+                                    </div>
+                                </Card>
+                            </>
+                        )}
+
+                        {/* Extra Costs */}
+                        <Card className="p-5 sm:p-6">
+                            <div className="mb-3 flex items-center justify-between gap-2">
+                                <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Biaya Tambahan</h3>
+                                <Button
+                                    size="sm"
+                                    pill
+                                    variant="tinted"
+                                    onClick={() => setExtra([...extra, { nama: '', qty: 1, harga: 0 }])}
+                                >
+                                    <Plus size={14} weight="bold" />
+                                    <span>Tambah Biaya</span>
+                                </Button>
+                            </div>
+                            {extra.length === 0 ? (
+                                <p className="text-[13px] text-ink-tertiary">
+                                    Belum ada biaya tambahan (mis. laminasi, pond, poly, packing).
+                                </p>
+                            ) : (
+                                <div className="flex flex-col gap-2.5">
+                                    {extra.map((item, i) => (
+                                        <CardInset key={i} className="grid grid-cols-1 items-end gap-2.5 p-3 sm:grid-cols-[minmax(0,1fr)_100px_140px_auto]">
+                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>Nama biaya</span>
+                                                <Input
+                                                    value={item.nama}
+                                                    placeholder="Contoh: Laminasi Doff"
+                                                    onChange={(e) =>
+                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, nama: e.target.value } : row)))
+                                                    }
+                                                />
+                                            </label>
+                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>Qty</span>
+                                                <Input
+                                                    type="number"
+                                                    min={0}
+                                                    step="any"
+                                                    value={item.qty}
+                                                    onChange={(e) =>
+                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, qty: Number(e.target.value) } : row)))
+                                                    }
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                <span>Harga (Rp)</span>
+                                                <Input
+                                                    type="number"
+                                                    min={0}
+                                                    step="any"
+                                                    value={item.harga}
+                                                    onChange={(e) =>
+                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, harga: Number(e.target.value) } : row)))
+                                                    }
+                                                    className="tabular-nums"
+                                                />
+                                            </label>
+                                            <Button
+                                                size="icon"
+                                                variant="destructive"
+                                                aria-label="Hapus biaya tambahan"
+                                                onClick={() => setExtra(extra.filter((_, idx) => idx !== i))}
+                                            >
+                                                <Trash size={14} />
+                                            </Button>
                                         </CardInset>
                                     ))}
                                 </div>
-                            </Card>
-                        )}
+                            )}
+                        </Card>
 
                         {/* Save as Preset */}
                         <Card className="p-5">

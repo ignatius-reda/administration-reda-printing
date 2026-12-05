@@ -19,3 +19,14 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# --- Performance (agy): compression + immutable cache for hashed build assets ---
+<IfModule mod_deflate.c>
+    SetOutputFilter DEFLATE
+    SetEnvIfNoCase Request_URI "\.(?:gif|jpe?g|png|webp|ico|woff2?|zip|gz|pdf)$" no-gzip dont-vary
+</IfModule>
+<IfModule mod_headers.c>
+    <FilesMatch "\.(js|css|woff2?|svg|png|jpe?g|webp|ico)$">
+        Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#^.*/build/assets/#"
+    </FilesMatch>
+</IfModule>
