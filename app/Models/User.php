@@ -33,6 +33,7 @@ class User extends Authenticatable
         'password',
         'remember_token',
         'google_subject',
+        'disabled_at',
     ];
 
     /**
@@ -44,6 +45,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'disabled_at' => 'datetime',
             'password' => 'hashed',
         ];
     }

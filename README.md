@@ -125,6 +125,16 @@ Isi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, dan `GOOG
 
 Untuk akun aplikasi yang sudah ada, masuk dengan password, lalu pilih **Tautkan akun Google** di Pengaturan Profil. Konfirmasi password dan pilih akun Google dengan email yang sama. Login berikutnya memakai identitas Google yang sudah tertaut. Email Gmail atau Google Workspace yang terverifikasi dan diizinkan dapat membuat akun admin saat login pertama. Simpan kredensial hanya di `.env` lokal.
 
+## Cabut akses admin
+
+Jalankan perintah ini dari terminal proyek setelah migrasi diterapkan. Ganti alamat contoh dengan email akun di aplikasi.
+
+```powershell
+php artisan admin:disable admin@example.com
+```
+
+Perintah memblokir login password dan Google, mencabut akses sesi serta **Ingat saya**, dan membatalkan tautan reset yang masih berlaku. Riwayat transaksi tetap tersimpan. Periksa alamat target sebelum menjalankan perintah agar akun admin darurat tetap bisa dipakai.
+
 ## Import Data Lama (Google Sheets)
 
 Export spreadsheet **Reda Printing DB** sebagai `.xlsx`, lalu:
