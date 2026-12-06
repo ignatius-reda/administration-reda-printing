@@ -21,6 +21,10 @@ class ProfileController extends Controller
         return Inertia::render('settings/profile', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => $request->session()->get('status'),
+            'googleLinkAvailable' => $request->user()->google_subject === null
+                && filled(config('services.google.client_id'))
+                && filled(config('services.google.client_secret'))
+                && in_array(strtolower(trim($request->user()->email)), config('services.google.allowed_emails', []), true),
         ]);
     }
 

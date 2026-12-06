@@ -9,15 +9,25 @@ class RegistrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_public_registration_is_disabled(): void
+    public function test_public_registration_screen_is_disabled(): void
     {
-        $this->get('/register')->assertNotFound();
+        foreach (['/register', '/registrasi'] as $url) {
+            $this->get($url)->assertNotFound();
+        }
+    }
 
-        $this->post('/register', [
+    public function test_public_registration_cannot_create_an_account(): void
+    {
+        $payload = [
             'name' => 'Test User',
             'email' => 'test@example.com',
             'password' => 'password',
             'password_confirmation' => 'password',
-        ])->assertNotFound();
+        ];
+        foreach (['/register', '/registrasi'] as $url) {
+            $this->post($url, $payload)->assertNotFound();
+        }
+        $this->assertGuest();
+        $this->assertDatabaseCount('users', 0);
     }
 }

@@ -1,6 +1,6 @@
 import { Button, Card, Input } from '@/components/design-core';
 import InputError from '@/components/input-error';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { CircleNotch } from '@phosphor-icons/react';
 import { type FormEventHandler } from 'react';
 
@@ -11,6 +11,7 @@ interface LoginProps {
 }
 
 export default function Login({ status, canResetPassword, googleEnabled = false }: LoginProps) {
+    const { errors: pageErrors } = usePage().props;
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
@@ -74,6 +75,7 @@ export default function Login({ status, canResetPassword, googleEnabled = false 
                                 </svg>
                                 <span>Masuk dengan Google</span>
                             </a>
+                            <InputError message={pageErrors.google} />
 
                             <div className="my-4 flex items-center gap-3 text-[12px] text-ink-tertiary">
                                 <div className="h-px flex-1 bg-hairline" />

@@ -6,6 +6,8 @@ import {
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
+    // CSP host sources do not support IPv6 literals such as [::1].
+    server: { host: '127.0.0.1' },
     plugins: [
         laravel({
             input: ['resources/css/app.css', 'resources/js/app.tsx'],

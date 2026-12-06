@@ -21,8 +21,7 @@ class CalculatorController extends Controller
     public function __construct(
         private readonly QuoteCalculatorService $calculator,
         private readonly OrderCalculationService $orders,
-    ) {
-    }
+    ) {}
 
     public function index(): Response
     {
@@ -55,19 +54,35 @@ class CalculatorController extends Controller
             'pelanggan' => ['nullable', 'string', 'max:150'],
             'telepon' => ['nullable', 'string', 'max:40'],
             'satuan' => ['required', 'string', 'max:30'],
-            'oplah' => ['nullable', 'integer', 'min:0'],
-            'persen' => ['nullable', 'numeric', 'min:0'],
-            'diskon' => ['nullable', 'numeric', 'min:0'],
-            'bulat' => ['nullable', 'integer', 'min:0'],
-            'fields' => ['nullable', 'array'],
-            'isi' => ['nullable', 'array'],
-            'cover' => ['nullable', 'array'],
-            'plats' => ['nullable', 'array'],
-            'extra' => ['nullable', 'array'],
+            'oplah' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
+            'persen' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'diskon' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'bulat' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
+            'fields' => ['nullable', 'array', 'max:50'],
+            'fields.*' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'isi' => ['nullable', 'array:panjang,lebar,gsm,harga'],
+            'isi.*' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'cover' => ['nullable', 'array:panjang,lebar,gsm,harga'],
+            'cover.*' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats' => ['nullable', 'array', 'list', 'max:100'],
+            'plats.*' => ['required', 'array:oplah,plat,set,harga,cetak,lipat,tarif,owner'],
+            'plats.*.oplah' => ['required', 'integer', 'min:0', 'max:1000000000'],
+            'plats.*.plat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'plats.*.set' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'plats.*.harga' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats.*.cetak' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats.*.lipat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'plats.*.tarif' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats.*.owner' => ['nullable', 'in:reda,customer'],
+            'extra' => ['nullable', 'array', 'list', 'max:100'],
+            'extra.*' => ['required', 'array:nama,qty,harga'],
+            'extra.*.nama' => ['nullable', 'string', 'max:200'],
+            'extra.*.qty' => ['required', 'numeric', 'min:0', 'max:1000000000'],
+            'extra.*.harga' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
         ]);
 
         $result = $this->calculator->calculate($data);
-        if ($result['qty'] <= 0 || $result['total'] <= 0) {
+        if ($result['qty'] < 1 || $result['qty'] > 1e9 || $result['total'] <= 0) {
             throw ValidationException::withMessages(['oplah' => 'Lengkapi oplah dan komponen biaya penawaran.']);
         }
 
@@ -147,7 +162,11 @@ class CalculatorController extends Controller
             'name' => ['required', 'string', 'max:150'],
             'mode' => ['required', 'in:lengkap,ongkos'],
             'is_default' => ['nullable', 'boolean'],
-            'config_json' => ['required', 'array'],
+            'config_json' => ['required', 'array:fields,persen,bulat'],
+            'config_json.fields' => ['sometimes', 'array', 'max:50'],
+            'config_json.fields.*' => ['numeric', 'min:0', 'max:1000000000000'],
+            'config_json.persen' => ['sometimes', 'numeric', 'min:0', 'max:1000000000000'],
+            'config_json.bulat' => ['sometimes', 'integer', 'min:0', 'max:1000000000000'],
         ]);
 
         DB::transaction(function () use ($data) {
@@ -177,10 +196,10 @@ class CalculatorController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:150'],
-            'length_cm' => ['required', 'numeric', 'gt:0'],
-            'width_cm' => ['required', 'numeric', 'gt:0'],
-            'gsm' => ['required', 'numeric', 'gt:0'],
-            'price_per_kg' => ['required', 'integer', 'min:1'],
+            'length_cm' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
+            'width_cm' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
+            'gsm' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
+            'price_per_kg' => ['required', 'integer', 'min:1', 'max:1000000000000'],
         ]);
 
         Paper::create($data);

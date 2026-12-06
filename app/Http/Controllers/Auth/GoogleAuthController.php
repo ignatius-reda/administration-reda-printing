@@ -4,78 +4,126 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\User as GoogleUser;
 use Symfony\Component\HttpFoundation\RedirectResponse as SymfonyRedirectResponse;
 
 class GoogleAuthController extends Controller
 {
-    public function redirect(): SymfonyRedirectResponse
+    public function redirect(Request $request): SymfonyRedirectResponse
     {
         if (! $this->isConfigured()) {
             return redirect()
-                ->route('login')
-                ->withErrors(['email' => 'Login Google belum dikonfigurasi.']);
+                ->route($request->user() ? 'profile.edit' : 'login')
+                ->withErrors(['google' => 'Login Google belum dikonfigurasi.']);
         }
+
+        $request->session()->put('auth.google_link_user', $request->user()?->id);
 
         return Socialite::driver('google')->redirect();
     }
 
     public function callback(Request $request): RedirectResponse
     {
+        $linkUser = $request->user();
+        $returnRoute = $linkUser ? 'profile.edit' : 'login';
+        if ($request->session()->pull('auth.google_link_user') !== $linkUser?->id) {
+            return redirect()->route($returnRoute);
+        }
+
         if (! $this->isConfigured()) {
             return redirect()
-                ->route('login')
-                ->withErrors(['email' => 'Login Google belum dikonfigurasi.']);
+                ->route($returnRoute)
+                ->withErrors(['google' => 'Login Google belum dikonfigurasi.']);
         }
 
         try {
             $googleUser = Socialite::driver('google')->user();
         } catch (\Throwable) {
             return redirect()
-                ->route('login')
-                ->withErrors(['email' => 'Gagal memverifikasi akun Google. Silakan coba lagi.']);
+                ->route($returnRoute)
+                ->withErrors(['google' => 'Gagal memverifikasi akun Google. Silakan coba lagi.']);
         }
 
         $email = strtolower(trim((string) $googleUser->getEmail()));
-        $rawUser = property_exists($googleUser, 'user') && is_array($googleUser->user) ? $googleUser->user : [];
-        $emailVerified = $rawUser['email_verified'] ?? true;
+        $subject = (string) $googleUser->getId();
+        $claims = $googleUser instanceof GoogleUser ? $googleUser->getRaw() : [];
 
-        if ($email === '' || $emailVerified === false) {
+        if ($subject === '' || $email === '' || ($claims['email_verified'] ?? null) !== true) {
             return redirect()
-                ->route('login')
-                ->withErrors(['email' => 'Akun Google tidak memiliki email terverifikasi.']);
+                ->route($returnRoute)
+                ->withErrors(['google' => 'Identitas atau email Google belum terverifikasi.']);
         }
 
         /** @var list<string> $allowedEmails */
         $allowedEmails = config('services.google.allowed_emails', []);
-        if ($allowedEmails === [] || ! in_array($email, $allowedEmails, true)) {
+        if (! in_array($email, $allowedEmails, true)) {
             return redirect()
-                ->route('login')
-                ->withErrors(['email' => 'Email Google ini tidak terdaftar untuk mengakses sistem.']);
+                ->route($returnRoute)
+                ->withErrors(['google' => 'Email Google ini tidak terdaftar untuk mengakses sistem.']);
         }
 
-        $user = User::query()->where('email', $email)->first();
+        if ($linkUser) {
+            return $this->linkAccount($linkUser, $email, $subject);
+        }
 
-        if (! $user) {
-            $user = User::create([
-                'name' => $googleUser->getName() ?: $email,
-                'email' => $email,
-                'password' => Hash::make(Str::random(40)),
-                'email_verified_at' => now(),
+        $user = User::query()->where('google_subject', $subject)->first();
+
+        // For new accounts, trust email ownership only when Google hosts the address.
+        if (! $user && (str_ends_with($email, '@gmail.com') || filled($claims['hd'] ?? null))
+            && ! User::query()->where('email', $email)->exists()) {
+            try {
+                $user = User::query()->forceCreate([
+                    'name' => $googleUser->getName() ?: $email,
+                    'email' => $email,
+                    'password' => Str::random(40),
+                    'email_verified_at' => now(),
+                    'google_subject' => $subject,
+                ]);
+            } catch (UniqueConstraintViolationException) {
+                $user = User::query()->where('google_subject', $subject)->first();
+            }
+        }
+
+        if ($user?->google_subject !== $subject) {
+            return redirect()->route('login')->withErrors([
+                'google' => 'Akun Google belum tertaut. Masuk dengan password, lalu tautkan akun dari Pengaturan Profil.',
             ]);
-        } elseif (! $user->email_verified_at) {
-            $user->forceFill(['email_verified_at' => now()])->save();
         }
 
         Auth::login($user, true);
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard', absolute: false));
+    }
+
+    private function linkAccount(User $user, string $email, string $subject): RedirectResponse
+    {
+        if (strtolower(trim($user->email)) !== $email) {
+            return redirect()->route('profile.edit')->withErrors([
+                'google' => 'Email Google harus sama dengan email akun di Pengaturan Profil.',
+            ]);
+        }
+
+        try {
+            User::query()->whereKey($user->id)->where('email', $user->email)->whereNull('google_subject')->update([
+                'google_subject' => $subject,
+                'email_verified_at' => now(),
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return redirect()->route('profile.edit')->withErrors(['google' => 'Akun Google sudah tertaut ke akun lain.']);
+        }
+
+        if ($user->refresh()->google_subject !== $subject) {
+            return redirect()->route('profile.edit')->withErrors(['google' => 'Akun ini sudah tertaut ke identitas Google lain.']);
+        }
+
+        return redirect()->route('profile.edit')->with('status', 'google-account-linked');
     }
 
     private function isConfigured(): bool

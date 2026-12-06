@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return auth()->check()
+    return auth()->guard()->check()
         ? redirect()->route('dashboard')
         : redirect()->route('login');
 })->name('home');
@@ -46,6 +46,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('finance/accounts/{account}/balance', [FinanceController::class, 'updateAccountBalance'])->name('finance.accounts.balance');
     Route::post('finance/masters/{entity}', [FinanceController::class, 'storeMaster'])->name('finance.masters.store');
     Route::get('finance/export', [FinanceController::class, 'exportCsv'])->name('finance.export');
+    Route::get('finance/entries/{entry}/evidence', [FinanceController::class, 'downloadEvidence'])->name('finance.entries.evidence');
 
     // Kalkulator Penawaran Cetak
     Route::get('calculator', [CalculatorController::class, 'index'])->name('calculator.index');

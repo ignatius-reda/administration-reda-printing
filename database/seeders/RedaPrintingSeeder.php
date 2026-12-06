@@ -13,15 +13,17 @@ class RedaPrintingSeeder extends Seeder
 {
     public function run(): void
     {
-        // Default local admin user for office PC
-        User::query()->firstOrCreate(
-            ['email' => 'admin@redaprinting.local'],
-            [
-                'name' => 'Admin Reda Printing',
-                'password' => Hash::make('password'),
-                'email_verified_at' => now(),
-            ]
-        );
+        $password = config('security.admin_password');
+        if (is_string($password) && $password !== '') {
+            $admin = User::query()->firstOrNew(['email' => config('security.admin_email')]);
+            if (! $admin->exists) {
+                $admin->forceFill([
+                    'name' => config('security.admin_name'),
+                    'password' => Hash::make($password),
+                    'email_verified_at' => now(),
+                ])->save();
+            }
+        }
 
         // Info_Usaha default dari Code.js
         $settings = [
@@ -46,33 +48,76 @@ class RedaPrintingSeeder extends Seeder
         // Pengaturan dropdown default dari Code.js & Keuangan.js
         $options = [
             'Jenis_Cetakan' => [
-                'Buku', 'Majalah', 'Banner', 'Nota/Form', 'Brosur/Flyer',
-                'Kemasan', 'Lainnya', 'Jasa Potong', 'Finishing', 'Jasa Lainnya',
+                'Buku',
+                'Majalah',
+                'Banner',
+                'Nota/Form',
+                'Brosur/Flyer',
+                'Kemasan',
+                'Lainnya',
+                'Jasa Potong',
+                'Finishing',
+                'Jasa Lainnya',
             ],
             'Kertas' => [
-                'AC 230', 'AC 190', 'AC 260', 'HVS', 'HVS 70 gr', 'HVS 80 gr',
-                'Book Paper 72 gr', 'Art Paper 120 gr', 'Art Paper 150 gr', 'NCR',
+                'AC 230',
+                'AC 190',
+                'AC 260',
+                'HVS',
+                'HVS 70 gr',
+                'HVS 80 gr',
+                'Book Paper 72 gr',
+                'Art Paper 120 gr',
+                'Art Paper 150 gr',
+                'NCR',
             ],
             'Warna' => [
-                'Separasi 1 Muka', 'Separasi BBS', 'BW 1 Muka', 'BW BBS',
-                '4 Warna (CMYK)', '2 Warna', 'Khusus / Blok',
+                'Separasi 1 Muka',
+                'Separasi BBS',
+                'BW 1 Muka',
+                'BW BBS',
+                '4 Warna (CMYK)',
+                '2 Warna',
+                'Khusus / Blok',
             ],
             'Mesin' => [
-                'Mesin Ryobi 52 (4 Warna)', 'Mesin Ryobi 52 (2 Warna)',
-                'Mesin Ryobi 52 (1 Warna)', 'Oliver 66 (2 Warna)',
+                'Mesin Ryobi 52 (4 Warna)',
+                'Mesin Ryobi 52 (2 Warna)',
+                'Mesin Ryobi 52 (1 Warna)',
+                'Oliver 66 (2 Warna)',
                 'Mesin potong / alat potong',
             ],
             'Bahan_Banner' => ['Flexi 280 gr', 'Flexi 340 gr', 'Albatros', 'Vinyl'],
             'Status_Produksi' => [
-                'Baru', 'File/Desain', 'Proof', 'Plat', 'Cetak',
-                'Finishing', 'QC', 'Siap Diambil', 'Selesai', 'Batal',
+                'Baru',
+                'File/Desain',
+                'Proof',
+                'Plat',
+                'Cetak',
+                'Finishing',
+                'QC',
+                'Siap Diambil',
+                'Selesai',
+                'Batal',
             ],
             'Prioritas' => ['Biasa', 'Urgent'],
             'Kategori_Keuangan' => [
-                'Kertas', 'Tinta', 'Plat', 'Bahan banner', 'Jasa produksi luar',
-                'Listrik', 'Air', 'Internet', 'Transportasi', 'Gaji dan upah',
-                'Bonus karyawan', 'Servis mesin', 'Sparepart', 'Peralatan',
-                'Sewa', 'Lainnya',
+                'Kertas',
+                'Tinta',
+                'Plat',
+                'Bahan banner',
+                'Jasa produksi luar',
+                'Listrik',
+                'Air',
+                'Internet',
+                'Transportasi',
+                'Gaji dan upah',
+                'Bonus karyawan',
+                'Servis mesin',
+                'Sparepart',
+                'Peralatan',
+                'Sewa',
+                'Lainnya',
             ],
         ];
 

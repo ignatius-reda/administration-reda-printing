@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Backup harian database MySQL Reda Printing + file bukti (storage/app/public) menjadi satu arsip ZIP.
+    Backup harian database MySQL Reda Printing + storage publik dan bukti privat menjadi satu arsip ZIP.
 .EXAMPLE
     .\scripts\backup-reda-printing.ps1
     .\scripts\backup-reda-printing.ps1 -BackupDir "D:\Backup-RedaPrinting" -KeepDays 60
@@ -55,8 +55,13 @@ Get-Content $envFile | ForEach-Object {
 $dbHost = if ($envMap["DB_HOST"]) { $envMap["DB_HOST"] } else { "127.0.0.1" }
 $dbPort = if ($envMap["DB_PORT"]) { $envMap["DB_PORT"] } else { "3306" }
 $dbName = if ($envMap["DB_DATABASE"]) { $envMap["DB_DATABASE"] } else { "reda_printing" }
-$dbUser = if ($envMap["DB_USERNAME"]) { $envMap["DB_USERNAME"] } else { "root" }
-$dbPass = if ($envMap["DB_PASSWORD"]) { $envMap["DB_PASSWORD"] } else { "" }
+if ($envMap["BACKUP_DB_USERNAME"]) {
+    $dbUser = $envMap["BACKUP_DB_USERNAME"]
+    $dbPass = $envMap["BACKUP_DB_PASSWORD"]
+} else {
+    $dbUser = if ($envMap["DB_USERNAME"]) { $envMap["DB_USERNAME"] } else { "root" }
+    $dbPass = $envMap["DB_PASSWORD"]
+}
 
 # 2. Cari mysqldump.exe
 if (-not (Test-Path $MysqldumpPath)) {
@@ -106,6 +111,11 @@ try {
     if (Test-Path $publicStorage) {
         $destFiles = Join-Path $stagingDir "storage_public"
         Copy-Item -Path $publicStorage -Destination $destFiles -Recurse -Force
+    }
+
+    $privateEvidence = Join-Path $ProjectRoot "storage\app\private\finance-evidence"
+    if (Test-Path $privateEvidence) {
+        Copy-Item -LiteralPath $privateEvidence -Destination (Join-Path $stagingDir "finance_evidence_private") -Recurse -Force
     }
 
     # 4. Kompres menjadi satu arsip ZIP

@@ -4,9 +4,9 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Laravel\Socialite\Contracts\User as SocialiteUser;
+use Illuminate\Support\Facades\Auth;
 use Laravel\Socialite\Facades\Socialite;
-use Mockery;
+use Laravel\Socialite\Two\User as GoogleUser;
 use Tests\TestCase;
 
 class GoogleAuthTest extends TestCase
@@ -21,78 +21,123 @@ class GoogleAuthTest extends TestCase
             'client_id' => 'test-client-id',
             'client_secret' => 'test-client-secret',
             'redirect' => 'http://127.0.0.1:8000/auth/google/callback',
-            'allowed_emails' => ['owner@redaprinting.local'],
+            'allowed_emails' => ['owner@gmail.com'],
         ]);
     }
 
     public function test_whitelisted_google_user_can_authenticate_and_create_account(): void
     {
-        $googleUser = Mockery::mock(SocialiteUser::class);
-        $googleUser->shouldReceive('getEmail')->andReturn('Owner@RedaPrinting.local');
-        $googleUser->shouldReceive('getName')->andReturn('Owner Reda');
-        $googleUser->user = ['email_verified' => true];
-
-        Socialite::shouldReceive('driver->user')->once()->andReturn($googleUser);
+        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser('Owner@Gmail.com'));
 
         $response = $this->get('/auth/google/callback');
 
         $this->assertAuthenticated();
         $response->assertRedirect(route('dashboard', absolute: false));
         $this->assertDatabaseHas('users', [
-            'email' => 'owner@redaprinting.local',
+            'email' => 'owner@gmail.com',
             'name' => 'Owner Reda',
+            'google_subject' => '123456789',
         ]);
     }
 
     public function test_non_whitelisted_google_user_is_rejected(): void
     {
-        $googleUser = Mockery::mock(SocialiteUser::class);
-        $googleUser->shouldReceive('getEmail')->andReturn('intruder@gmail.com');
-        $googleUser->shouldReceive('getName')->andReturn('Intruder');
-        $googleUser->user = ['email_verified' => true];
-
-        Socialite::shouldReceive('driver->user')->once()->andReturn($googleUser);
+        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser('unlisted@gmail.com'));
 
         $response = $this->get('/auth/google/callback');
 
         $this->assertGuest();
         $response->assertRedirect(route('login'));
-        $response->assertSessionHasErrors('email');
-        $this->assertDatabaseMissing('users', ['email' => 'intruder@gmail.com']);
+        $response->assertSessionHasErrors('google');
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_empty_whitelist_fails_closed(): void
     {
         config()->set('services.google.allowed_emails', []);
 
-        $googleUser = Mockery::mock(SocialiteUser::class);
-        $googleUser->shouldReceive('getEmail')->andReturn('owner@redaprinting.local');
-        $googleUser->shouldReceive('getName')->andReturn('Owner Reda');
-        $googleUser->user = ['email_verified' => true];
-
-        Socialite::shouldReceive('driver->user')->once()->andReturn($googleUser);
+        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser());
 
         $response = $this->get('/auth/google/callback');
 
         $this->assertGuest();
         $response->assertRedirect(route('login'));
-        $response->assertSessionHasErrors('email');
+        $response->assertSessionHasErrors('google');
     }
 
-    public function test_existing_whitelisted_user_can_sign_in_with_google(): void
+    public function test_existing_account_requires_an_explicit_link_before_google_sign_in(): void
     {
-        $user = User::factory()->create(['email' => 'owner@redaprinting.local']);
+        $user = User::factory()->create(['email' => 'owner@gmail.com']);
+        Socialite::shouldReceive('driver->user')->times(3)->andReturn($this->googleUser());
+        Socialite::shouldReceive('driver->redirect')->once()->andReturn(redirect('https://accounts.google.test'));
 
-        $googleUser = Mockery::mock(SocialiteUser::class);
-        $googleUser->shouldReceive('getEmail')->andReturn('owner@redaprinting.local');
-        $googleUser->shouldReceive('getName')->andReturn('Ignored Name');
-        $googleUser->user = ['email_verified' => true];
+        $this->get('/auth/google/callback')->assertRedirect(route('login'))->assertSessionHasErrors('google');
+        $this->assertGuest();
+        $this->assertNull($user->refresh()->google_subject);
 
-        Socialite::shouldReceive('driver->user')->once()->andReturn($googleUser);
+        $this->actingAs($user)->get('/auth/google/link')->assertRedirect(route('password.confirm'));
+        $this->post('/confirm-password', ['password' => 'password'])->assertRedirect(route('auth.google.link'));
+        $this->get('/auth/google/link')->assertRedirect('https://accounts.google.test');
+        $this->get('/auth/google/callback')->assertRedirect(route('profile.edit'))->assertSessionHas('status', 'google-account-linked');
+        $this->assertSame('123456789', $user->refresh()->google_subject);
 
-        $response = $this->get('/auth/google/callback');
+        Auth::logout();
+        $this->flushSession();
 
+        $this->get('/auth/google/callback')->assertRedirect(route('dashboard', absolute: false));
         $this->assertAuthenticatedAs($user);
-        $response->assertRedirect(route('dashboard', absolute: false));
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_google_login_rejects_missing_or_false_email_verification(): void
+    {
+        Socialite::shouldReceive('driver->user')->twice()->andReturn(
+            $this->googleUser(claims: []),
+            $this->googleUser(claims: ['email_verified' => false]),
+        );
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->get('/auth/google/callback')->assertRedirect(route('login'))->assertSessionHasErrors('google');
+            $this->assertGuest();
+        }
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_google_login_rejects_a_different_identity_with_the_same_email(): void
+    {
+        User::factory()->create(['email' => 'owner@gmail.com', 'google_subject' => '987654321']);
+        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser());
+
+        $this->get('/auth/google/callback')->assertRedirect(route('login'))->assertSessionHasErrors('google');
+        $this->assertGuest();
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_unhosted_google_email_requires_linking_an_existing_account(): void
+    {
+        config()->set('services.google.allowed_emails', ['owner@example.com']);
+        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser('owner@example.com'));
+
+        $this->get('/auth/google/callback')->assertRedirect(route('login'))->assertSessionHasErrors('google');
+        $this->assertGuest();
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_google_login_routes_share_a_request_limit(): void
+    {
+        config()->set('services.google.client_id', null);
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $this->get('/auth/google/redirect')->assertRedirect(route('login'));
+            $this->get('/auth/google/callback')->assertRedirect(route('login'));
+        }
+
+        $this->get('/auth/google/redirect')->assertStatus(429);
+        $this->get('/auth/google/callback')->assertStatus(429);
+    }
+
+    private function googleUser(string $email = 'owner@gmail.com', array $claims = ['email_verified' => true]): GoogleUser
+    {
+        return (new GoogleUser)->setRaw($claims)->map(['id' => '123456789', 'email' => $email, 'name' => 'Owner Reda']);
     }
 }

@@ -97,22 +97,33 @@ DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_DATABASE=reda_printing
-DB_USERNAME=root
-DB_PASSWORD=
+DB_USERNAME=reda_printing_app
+DB_PASSWORD=isi_password_kuat
 ```
 
-Buat database `reda_printing` di MySQL, lalu:
+Buat database dan akun aplikasi dari konsol MySQL menggunakan akun pengelola. Gunakan password unik yang sama dengan `DB_PASSWORD`.
+
+```sql
+CREATE DATABASE IF NOT EXISTS reda_printing CHARACTER SET utf8mb4;
+CREATE USER 'reda_printing_app'@'127.0.0.1' IDENTIFIED BY 'isi_password_kuat';
+GRANT SELECT, INSERT, UPDATE, DELETE ON `reda\_printing`.* TO 'reda_printing_app'@'127.0.0.1';
+```
+
+Contoh `GRANT` memakai escape `_` agar cakupan skema sesuai nama persis. Jika MySQL memakai `partial_revokes=ON`, gunakan nama skema literal tanpa escape. Jalankan `php artisan migrate` dengan kredensial pengelola skema, lalu set `.env` kembali ke akun aplikasi. Jika perlu membuat admin pertama, isi `ADMIN_EMAIL` dan `ADMIN_PASSWORD` sebelum menjalankan seeder. Seeder mempertahankan password akun yang sudah ada.
 
 ```powershell
-php artisan migrate --seed
-php artisan storage:link
+php artisan db:seed
 npm run build          # atau: npm run dev
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Buka http://127.0.0.1:8000. Akun bawaan seeder: `admin@redaprinting.local` / `password`.
+Buka http://127.0.0.1:8000 dan masuk dengan akun admin.
 
-> **Penting:** ganti password akun bawaan sebelum aplikasi dipakai operasional atau dibuka ke internet.
+## Login Google
+
+Isi `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, dan `GOOGLE_ALLOWED_EMAILS` di `.env` lokal. Samakan callback dengan **Authorized redirect URI** di Google Cloud. Pisahkan beberapa email admin dengan koma.
+
+Untuk akun aplikasi yang sudah ada, masuk dengan password, lalu pilih **Tautkan akun Google** di Pengaturan Profil. Konfirmasi password dan pilih akun Google dengan email yang sama. Login berikutnya memakai identitas Google yang sudah tertaut. Email Gmail atau Google Workspace yang terverifikasi dan diizinkan dapat membuat akun admin saat login pertama. Simpan kredensial hanya di `.env` lokal.
 
 ## Import Data Lama (Google Sheets)
 
@@ -123,7 +134,7 @@ php artisan reda:import-xlsx "C:\path\Reda Printing DB.xlsx" --dry-run   # cek j
 php artisan reda:import-xlsx "C:\path\Reda Printing DB.xlsx"             # import sungguhan
 ```
 
-Import berjalan dalam satu transaksi dan idempoten (aman dijalankan ulang). File bukti pengeluaran disalin manual ke `storage/app/public/finance-evidence/`.
+Import berjalan dalam satu transaksi dan idempoten (aman dijalankan ulang). Import XLSX memuat transaksi. Arsip bukti lama disimpan di luar web root dan di luar `storage/app/public`. Untuk transaksi baru, unggah bukti melalui menu Keuangan agar aplikasi menyimpan dan menautkannya di disk privat.
 
 ## Backup
 
@@ -132,7 +143,16 @@ Import berjalan dalam satu transaksi dan idempoten (aman dijalankan ulang). File
 .\scripts\register-backup-task.ps1 -Time "18:00" -BackupDir "D:\Backup-RedaPrinting"
 ```
 
-Script membuat arsip ZIP berisi dump MySQL dan folder `storage/app/public`, lalu menghapus arsip yang lebih tua dari `KeepDays`. Task Scheduler Windows menjalankannya setiap hari.
+Script membuat arsip ZIP berisi dump MySQL, `storage/app/public`, dan `storage/app/private/finance-evidence`, lalu menghapus arsip yang lebih tua dari `KeepDays`. Task Scheduler Windows menjalankannya setiap hari.
+
+Isi `BACKUP_DB_USERNAME` dan `BACKUP_DB_PASSWORD` di `.env` bila akun backup berbeda dari akun aplikasi. Berikan akun backup hak yang dibutuhkan `mysqldump` untuk skema yang dicadangkan.
+
+## Production
+
+- Arahkan document root ke `public/`. Jalankan migrasi dengan akun pengelola skema dan gunakan akun database berhak CRUD untuk proses aplikasi.
+- Set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://domain-anda`, dan `SESSION_SECURE_COOKIE=true`. Pertahankan `HttpOnly` dan `SameSite=Lax`. Aktifkan redirect HTTP ke HTTPS pada hosting, lalu HSTS setelah HTTPS terverifikasi.
+- Set mailer production untuk reset password dan simpan log serta backup di luar web root dengan akses terbatas. Uji satu pemulihan di database terpisah sebelum go-live.
+- Jika OAuth diaktifkan, set `GOOGLE_REDIRECT_URI` ke callback HTTPS dari domain production dan daftarkan URL yang sama di Google Cloud. Setelah perubahan konfigurasi, jalankan `php artisan config:cache`. Periksa redirect HTTPS, header, cookie sesi, halaman error, dan pengiriman email reset pada hosting.
 
 ## Testing
 

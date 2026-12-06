@@ -1,7 +1,14 @@
 .DS_Store
 .env
-.env.backup
-.env.production
+.env.*
+!.env.example
+credentials.json
+credentials-*.json
+client_secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
 .phpactor.json
 .phpunit.result.cache
 /.fleet
