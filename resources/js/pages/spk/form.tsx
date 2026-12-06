@@ -3,7 +3,7 @@ import BentoLayout, { type Segment } from '@/layouts/bento-layout';
 import { Head, router, useForm } from '@inertiajs/react';
 import { FileText, Plus, Trash } from '@phosphor-icons/react';
 
-interface DetailRow {
+type DetailRow = {
     print_type: string;
     title: string;
     paper_size: string;
@@ -17,7 +17,7 @@ interface DetailRow {
     machine: string;
     druk: string;
     notes: string;
-}
+};
 
 interface ExistingOrder {
     id: number;

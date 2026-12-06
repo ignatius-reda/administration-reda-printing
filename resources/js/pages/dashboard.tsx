@@ -208,7 +208,12 @@ export default function Dashboard({ segment, period, todayIso, kpis, trend, atte
                                             <ChartTooltip
                                                 active={active}
                                                 label={label}
-                                                payload={payload as Array<{ name?: string; value?: number; color?: string; dataKey?: string }>}
+                                                payload={payload?.map(({ name, value, color, dataKey }) => ({
+                                                    name,
+                                                    value: typeof value === 'number' || typeof value === 'string' ? value : undefined,
+                                                    color,
+                                                    dataKey: typeof dataKey === 'string' || typeof dataKey === 'number' ? dataKey : undefined,
+                                                }))}
                                                 formatter={(v) => formatRp(Number(v))}
                                             />
                                         )}
