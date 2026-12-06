@@ -85,6 +85,28 @@ class FinanceWorkflowTest extends TestCase
             ->assertHeader('content-type', 'text/csv; charset=UTF-8');
     }
 
+    public function test_balance_adjustment_reads_the_ledger_inside_the_write_transaction(): void
+    {
+        $account = FinanceAccount::query()->where('code', 'KAS-TUNAI')->firstOrFail();
+        $account->update(['opening_balance' => 100000]);
+        $outerLevel = DB::transactionLevel();
+        $this->partialMock(FinanceService::class, function (MockInterface $mock) use ($outerLevel) {
+            $mock->shouldReceive('allEvents')->twice()->withArgs(function () use ($outerLevel) {
+                $this->assertGreaterThan($outerLevel, DB::transactionLevel());
+
+                return true;
+            })->passthru();
+        });
+
+        $payload = ['mode' => 'current', 'amount' => 120000];
+        $this->post(route('finance.accounts.balance', $account), $payload)->assertSessionHasNoErrors();
+        $this->post(route('finance.accounts.balance', $account), $payload)->assertSessionHasNoErrors();
+
+        $adjustments = FinanceEntry::query()->where('kind', 'ADJUST')->where('account_id', $account->id);
+        $this->assertSame(1, $adjustments->count());
+        $this->assertSame(20000, (int) $adjustments->sum('adjust_delta'));
+    }
+
     public function test_csv_export_neutralizes_formulas_without_changing_numbers_or_stored_text(): void
     {
         $today = now('Asia/Jakarta')->toDateString();

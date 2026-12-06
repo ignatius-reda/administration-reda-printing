@@ -400,11 +400,11 @@ class FinanceController extends Controller
         $date = $mode === 'opening' ? $start : (! empty($data['date']) ? $data['date'] : $today);
         $amount = (int) $data['amount'];
         $reason = ! empty($data['reason']) ? $data['reason'] : ($mode === 'opening' ? 'Penetapan saldo awal rekening' : 'Pengecekan saldo nyata');
-        $events = $this->finance->allEvents();
-        $net = $this->finance->accountNetUpTo($events, $account->id, $date);
-        $before = $account->opening_balance === null ? null : (int) $account->opening_balance + $net;
+        DB::transaction(function () use ($account, $mode, $date, $amount, $reason, $actor) {
+            $account = FinanceAccount::query()->lockForUpdate()->findOrFail($account->id);
+            $net = $this->finance->accountNetUpTo($this->finance->allEvents(), $account->id, $date);
+            $before = $account->opening_balance === null ? null : (int) $account->opening_balance + $net;
 
-        DB::transaction(function () use ($account, $mode, $date, $amount, $net, $before, $reason, $actor) {
             if ($mode === 'opening' || $before === null) {
                 $opening = $mode === 'opening' ? $amount : ($amount - $net);
                 $account->update([

@@ -55,8 +55,13 @@ Get-Content $envFile | ForEach-Object {
 $dbHost = if ($envMap["DB_HOST"]) { $envMap["DB_HOST"] } else { "127.0.0.1" }
 $dbPort = if ($envMap["DB_PORT"]) { $envMap["DB_PORT"] } else { "3306" }
 $dbName = if ($envMap["DB_DATABASE"]) { $envMap["DB_DATABASE"] } else { "reda_printing" }
-$dbUser = if ($envMap["DB_USERNAME"]) { $envMap["DB_USERNAME"] } else { "root" }
-$dbPass = if ($envMap["DB_PASSWORD"]) { $envMap["DB_PASSWORD"] } else { "" }
+if ($envMap["BACKUP_DB_USERNAME"]) {
+    $dbUser = $envMap["BACKUP_DB_USERNAME"]
+    $dbPass = $envMap["BACKUP_DB_PASSWORD"]
+} else {
+    $dbUser = if ($envMap["DB_USERNAME"]) { $envMap["DB_USERNAME"] } else { "root" }
+    $dbPass = $envMap["DB_PASSWORD"]
+}
 
 # 2. Cari mysqldump.exe
 if (-not (Test-Path $MysqldumpPath)) {

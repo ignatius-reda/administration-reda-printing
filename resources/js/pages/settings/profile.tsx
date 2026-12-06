@@ -19,8 +19,16 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function Profile({ mustVerifyEmail, status }: { mustVerifyEmail: boolean; status?: string }) {
-    const { auth } = usePage<SharedData>().props;
+export default function Profile({
+    mustVerifyEmail,
+    status,
+    googleLinkAvailable,
+}: {
+    mustVerifyEmail: boolean;
+    status?: string;
+    googleLinkAvailable: boolean;
+}) {
+    const { auth, errors: pageErrors } = usePage<SharedData>().props;
 
     const { data, setData, patch, errors, processing, recentlySuccessful } = useForm({
         name: auth.user.name,
@@ -112,6 +120,14 @@ export default function Profile({ mustVerifyEmail, status }: { mustVerifyEmail: 
                         </div>
                     </form>
                 </div>
+
+                {googleLinkAvailable && (
+                    <Button asChild variant="outline">
+                        <a href={route('auth.google.link')}>Tautkan akun Google</a>
+                    </Button>
+                )}
+                <InputError message={pageErrors.google} />
+                {status === 'google-account-linked' && <p role="status">Akun Google berhasil ditautkan.</p>}
 
                 <DeleteUser />
             </SettingsLayout>
