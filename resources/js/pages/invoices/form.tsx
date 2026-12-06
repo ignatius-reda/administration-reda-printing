@@ -3,12 +3,12 @@ import BentoLayout, { type Segment } from '@/layouts/bento-layout';
 import { Head, router, useForm } from '@inertiajs/react';
 import { FileText, Plus, Trash } from '@phosphor-icons/react';
 
-interface ComponentPart {
+type ComponentPart = {
     name: string;
     value: number;
-}
+};
 
-interface InvoiceRow {
+type InvoiceRow = {
     item_type: string;
     description: string;
     qty: number;
@@ -18,14 +18,14 @@ interface InvoiceRow {
     calc_mode: 'unit' | 'sum' | 'fixed' | 'direct';
     components_json: ComponentPart[];
     fixed_cost: number;
-}
+};
 
-interface CostRow {
+type CostRow = {
     nama: string;
     satuan: string;
     qty: number;
     harga: number;
-}
+};
 
 interface OrderInvoiceData {
     id: number;

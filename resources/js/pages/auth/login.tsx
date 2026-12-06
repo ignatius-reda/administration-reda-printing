@@ -12,7 +12,7 @@ interface LoginProps {
 
 export default function Login({ status, canResetPassword, googleEnabled = false }: LoginProps) {
     const { errors: pageErrors } = usePage().props;
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset } = useForm<{ email: string; password: string; remember: boolean }>({
         email: '',
         password: '',
         remember: false,

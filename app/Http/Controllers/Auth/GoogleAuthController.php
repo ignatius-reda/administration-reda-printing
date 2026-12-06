@@ -8,6 +8,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as GoogleUser;
@@ -85,9 +86,26 @@ class GoogleAuthController extends Controller
                     'email_verified_at' => now(),
                     'google_subject' => $subject,
                 ]);
-            } catch (UniqueConstraintViolationException) {
-                $user = User::query()->where('google_subject', $subject)->first();
+            } catch (UniqueConstraintViolationException $exception) {
+                $user = User::query()->useWritePdo()->where('google_subject', $subject)->first();
+                if ($user === null) {
+                    $databaseError = $exception->errorInfo ?? [];
+                    preg_match("/for key '([A-Za-z0-9_.-]+)'\s*$/i", (string) ($databaseError[2] ?? ''), $index);
+                    Log::warning('Google account creation conflicted with a database unique index.', [
+                        'sqlstate' => $databaseError[0] ?? null,
+                        'driver_code' => $databaseError[1] ?? null,
+                        'index' => $index[1] ?? null,
+                    ]);
+
+                    return redirect()->route('login')->withErrors([
+                        'google' => 'Akun Google gagal dibuat karena bentrok data. Hubungi pengelola aplikasi.',
+                    ]);
+                }
             }
+        }
+
+        if ($user?->disabled_at !== null) {
+            return redirect()->route('login')->withErrors(['google' => 'Akun ini telah dinonaktifkan.']);
         }
 
         if ($user?->google_subject !== $subject) {
@@ -111,7 +129,7 @@ class GoogleAuthController extends Controller
         }
 
         try {
-            User::query()->whereKey($user->id)->where('email', $user->email)->whereNull('google_subject')->update([
+            User::query()->whereKey($user->id)->where('email', $user->email)->whereNull('google_subject')->whereNull('disabled_at')->update([
                 'google_subject' => $subject,
                 'email_verified_at' => now(),
             ]);
