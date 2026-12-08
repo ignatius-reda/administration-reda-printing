@@ -1,2 +1,3 @@
+# Keep crawling enabled so search engines can read the production X-Robots-Tag.
 User-agent: *
 Disallow:
