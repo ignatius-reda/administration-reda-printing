@@ -26,6 +26,11 @@ class FinanceService
         return BusinessSetting::getValue('Finance_Start_Date', '2026-10-19') ?: '2026-10-19';
     }
 
+    public function ledgerDateRules(): array
+    {
+        return ['date_format:Y-m-d', 'after_or_equal:'.$this->startDate(), 'before_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()];
+    }
+
     public function isIncoming(string $kind): bool
     {
         return in_array($kind, self::INCOMING_KINDS, true);

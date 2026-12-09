@@ -144,7 +144,7 @@ php artisan reda:import-xlsx "C:\path\Reda Printing DB.xlsx" --dry-run   # cek j
 php artisan reda:import-xlsx "C:\path\Reda Printing DB.xlsx"             # import sungguhan
 ```
 
-Import berjalan dalam satu transaksi dan idempoten (aman dijalankan ulang). Import XLSX memuat transaksi. Arsip bukti lama disimpan di luar web root dan di luar `storage/app/public`. Untuk transaksi baru, unggah bukti melalui menu Keuangan agar aplikasi menyimpan dan menautkannya di disk privat.
+Impor XLSX hanya untuk migrasi awal: jalankan sekali pada database baru (data bawaan seeder boleh ada) sebelum aplikasi menerima pengguna. Impor ditolak jika sudah berhasil atau database berisi data operasional. `--dry-run` tetap dapat dipakai untuk melihat isi file tanpa menulis ke database. Arsip bukti lama disimpan di luar web root dan di luar `storage/app/public`. Untuk transaksi baru, unggah bukti melalui menu Keuangan agar aplikasi menyimpan dan menautkannya di disk privat.
 
 ## Backup
 

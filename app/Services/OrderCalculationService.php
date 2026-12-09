@@ -17,13 +17,11 @@ class OrderCalculationService
 
     public function nextJobNumber(): string
     {
-        $prefix = BusinessSetting::getValue('Prefix_Nomor', 'INV-RPE/') ?: 'INV-RPE/';
-        $lastSetting = (int) (BusinessSetting::getValue('Nomor_Terakhir', '119') ?: 119);
-
-        $max = $lastSetting;
+        $sequence = $this->lockJobSequence();
+        $prefix = $this->jobPrefix();
+        $max = (int) ($sequence->value ?: 119);
         $existing = Order::query()
             ->where('job_no', 'like', $prefix.'%')
-            ->lockForUpdate()
             ->pluck('job_no');
 
         foreach ($existing as $jobNo) {
@@ -33,7 +31,38 @@ class OrderCalculationService
             }
         }
 
-        return $prefix.($max + 1);
+        $next = $max + 1;
+        $sequence->update(['value' => (string) $next]);
+
+        return $prefix.$next;
+    }
+
+    public function lockJobSequence(): BusinessSetting
+    {
+        $key = ['key' => 'Nomor_Terakhir'];
+        BusinessSetting::query()->toBase()->upsert(
+            [$key + ['value' => '119', 'created_at' => now(), 'updated_at' => now()]],
+            ['key'],
+            ['key'],
+        );
+
+        return BusinessSetting::query()->where($key)->lockForUpdate()->firstOrFail();
+    }
+
+    public function preserveJobNumber(BusinessSetting $sequence, string $jobNo): void
+    {
+        $prefix = $this->jobPrefix();
+        if (strncasecmp($jobNo, $prefix, strlen($prefix)) === 0) {
+            $number = (int) substr($jobNo, strlen($prefix));
+            if ($number > (int) ($sequence->value ?: 119)) {
+                $sequence->update(['value' => (string) $number]);
+            }
+        }
+    }
+
+    private function jobPrefix(): string
+    {
+        return BusinessSetting::getValue('Prefix_Nomor', 'INV-RPE/') ?: 'INV-RPE/';
     }
 
     public function upsertCustomer(string $name, ?string $phone, ?string $address): Customer

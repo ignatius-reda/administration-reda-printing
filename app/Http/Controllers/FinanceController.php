@@ -73,12 +73,9 @@ class FinanceController extends Controller
 
     public function storeEntry(Request $request): RedirectResponse
     {
-        $start = $this->finance->startDate();
-        $today = Carbon::now('Asia/Jakarta')->toDateString();
-
         $data = $request->validate([
             'kind' => ['required', 'in:CUSTOMER,'.implode(',', FinanceService::ALL_KINDS)],
-            'entry_date' => ['required', 'date', 'after_or_equal:'.$start, 'before_or_equal:'.$today],
+            'entry_date' => ['required', ...$this->finance->ledgerDateRules()],
             'account_id' => ['required', 'exists:finance_accounts,id'],
             'target_account_id' => ['nullable', 'exists:finance_accounts,id'],
             'order_id' => ['nullable', 'exists:orders,id'],
@@ -116,7 +113,7 @@ class FinanceController extends Controller
             }
 
             DB::transaction(function () use ($data, $amount, $reqId, $request) {
-                $order = Order::query()->findOrFail($data['order_id']);
+                $order = Order::query()->lockForUpdate()->findOrFail($data['order_id']);
                 if ($order->production_status === 'Batal') {
                     throw ValidationException::withMessages(['order_id' => 'Job sudah dibatalkan.']);
                 }
@@ -354,12 +351,14 @@ class FinanceController extends Controller
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
-        if (! $payment->is_active) {
-            throw ValidationException::withMessages(['reason' => 'Pembayaran sudah dihapus dari perhitungan.']);
-        }
-
         $actor = $request->user()?->name ?? 'Admin';
         DB::transaction(function () use ($payment, $data, $actor) {
+            $order = Order::query()->lockForUpdate()->findOrFail($payment->order_id);
+            $payment = $order->payments()->lockForUpdate()->findOrFail($payment->id);
+            if (! $payment->is_active) {
+                throw ValidationException::withMessages(['reason' => 'Pembayaran sudah dihapus dari perhitungan.']);
+            }
+
             $nextRev = (int) $payment->revision + 1;
             $payment->update([
                 'is_active' => false,
@@ -377,7 +376,7 @@ class FinanceController extends Controller
                 'created_at' => now(),
             ]);
 
-            $this->orders->syncOrderPayments($payment->order);
+            $this->orders->syncOrderPayments($order);
         });
 
         return back()->with('success', 'Pembayaran dibatalkan; saldo & sisa tagihan job sudah dihitung ulang.');

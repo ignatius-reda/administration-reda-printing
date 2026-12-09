@@ -24,7 +24,7 @@ class ImportRedaSheetsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_dry_run_and_idempotent_xlsx_import(): void
+    public function test_dry_run_and_one_time_xlsx_import_preserve_operational_changes(): void
     {
         $xlsxPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'reda_test_import_'.uniqid().'.xlsx';
 
@@ -120,10 +120,25 @@ class ImportRedaSheetsTest extends TestCase
             $this->assertSame(1, RatePreset::count());
             $this->assertSame(1, Quote::count());
 
-            // 3. Import kedua harus idempoten (tidak menduplikasi)
-            $this->artisan('reda:import-xlsx', ['path' => $xlsxPath])
-                ->assertSuccessful();
+            $order = Order::firstOrFail();
+            $payment = Payment::firstOrFail();
+            $order->update(['production_status' => 'Selesai', 'paid' => 0, 'remaining' => 5000000]);
+            $payment->update(['is_active' => false, 'revision' => 2]);
 
+            $this->artisan('reda:import-xlsx', ['path' => $xlsxPath])
+                ->assertFailed();
+
+            $this->assertDatabaseHas('business_settings', ['key' => 'legacy_xlsx_imported']);
+            BusinessSetting::query()->where('key', 'legacy_xlsx_imported')->delete();
+
+            $this->artisan('reda:import-xlsx', ['path' => $xlsxPath])
+                ->assertFailed();
+            $this->assertDatabaseMissing('business_settings', ['key' => 'legacy_xlsx_imported']);
+
+            $this->assertSame('Selesai', $order->fresh()->production_status);
+            $this->assertSame(5000000, $order->fresh()->remaining);
+            $this->assertFalse($payment->fresh()->is_active);
+            $this->assertSame(2, $payment->fresh()->revision);
             $this->assertSame(1, Order::count());
             $this->assertSame(1, JobDetail::count());
             $this->assertSame(1, InvoiceItem::count());
