@@ -65,43 +65,18 @@ class GoogleAuthTest extends TestCase
         ])->once();
     }
 
-    public function test_google_popup_completes_with_the_existing_session_and_intended_destination(): void
+    public function test_google_login_redirects_to_the_provider_then_to_the_intended_destination(): void
     {
-        $popup = str_repeat('a', 32);
         Socialite::shouldReceive('driver->redirect')->once()->andReturn(redirect('https://accounts.google.test'));
         Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser());
 
         $this->withSession(['url.intended' => route('jobs.index')])
-            ->get(route('auth.google.redirect', ['popup' => $popup]))
+            ->get(route('auth.google.redirect'))
             ->assertRedirect('https://accounts.google.test');
 
-        $response = $this->get('/auth/google/callback')
-            ->assertOk()
-            ->assertViewIs('auth.google-popup')
-            ->assertViewHas('channel', 'reda-google-'.$popup)
-            ->assertViewHas('destination', route('jobs.index'))
-            ->assertSee('<a href="'.route('jobs.index').'" rel="noreferrer">', false)
-            ->assertSessionMissing('auth.google_popup');
-
-        $nonce = \Illuminate\Support\Facades\Vite::cspNonce();
-        $response->assertSee('<script nonce="'.$nonce.'">', false);
-        $this->assertStringContainsString("'nonce-".$nonce."'", $response->headers->get('Content-Security-Policy'));
-        $this->assertAuthenticated();
-    }
-
-    public function test_google_popup_failure_preserves_the_retry_context_without_signing_in(): void
-    {
-        $popup = str_repeat('b', 32);
-        Socialite::shouldReceive('driver->redirect')->once()->andReturn(redirect('https://accounts.google.test'));
-        Socialite::shouldReceive('driver->user')->once()->andReturn($this->googleUser('unlisted@gmail.com'));
-
-        $this->get(route('auth.google.redirect', ['popup' => $popup]))->assertRedirect('https://accounts.google.test');
         $this->get('/auth/google/callback')
-            ->assertRedirect(route('login', ['popup' => $popup]))
-            ->assertSessionHasErrors('google')
-            ->assertSessionMissing('auth.google_popup');
-
-        $this->assertGuest();
+            ->assertRedirect(route('jobs.index'));
+        $this->assertAuthenticated();
     }
 
     public function test_non_whitelisted_google_user_is_rejected(): void
