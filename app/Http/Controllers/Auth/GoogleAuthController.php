@@ -7,7 +7,6 @@ use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -20,28 +19,22 @@ class GoogleAuthController extends Controller
     public function redirect(Request $request): SymfonyRedirectResponse
     {
         $linkUser = $request->user();
-        $popup = $request->query('popup');
-        $popup = ! $linkUser && is_string($popup) && preg_match('/\A[a-f0-9]{32}\z/', $popup) ? $popup : null;
 
         if (! $this->isConfigured()) {
             return redirect()
-                ->route($linkUser ? 'profile.edit' : 'login', $popup ? ['popup' => $popup] : [])
+                ->route($linkUser ? 'profile.edit' : 'login')
                 ->withErrors(['google' => 'Login Google belum dikonfigurasi.']);
         }
 
-        $request->session()->put([
-            'auth.google_link_user' => $linkUser?->id,
-            'auth.google_popup' => $popup,
-        ]);
+        $request->session()->put('auth.google_link_user', $linkUser?->id);
 
         return Socialite::driver('google')->redirect();
     }
 
-    public function callback(Request $request): RedirectResponse|Response
+    public function callback(Request $request): RedirectResponse
     {
         $linkUser = $request->user();
-        $popup = $request->session()->pull('auth.google_popup');
-        $back = redirect()->route($linkUser ? 'profile.edit' : 'login', ! $linkUser && $popup ? ['popup' => $popup] : []);
+        $back = redirect()->route($linkUser ? 'profile.edit' : 'login');
         if ($request->session()->pull('auth.google_link_user') !== $linkUser?->id) {
             return $back;
         }
@@ -118,15 +111,7 @@ class GoogleAuthController extends Controller
         Auth::login($user, true);
         $request->session()->regenerate();
 
-        $redirect = redirect()->intended(route('dashboard', absolute: false));
-        if (! $popup) {
-            return $redirect;
-        }
-
-        return response()->view('auth.google-popup', [
-            'channel' => 'reda-google-'.$popup,
-            'destination' => $redirect->getTargetUrl(),
-        ])->header('Cache-Control', 'private, no-store');
+        return redirect()->intended(route('dashboard', absolute: false));
     }
 
     private function linkAccount(User $user, string $email, string $subject): RedirectResponse

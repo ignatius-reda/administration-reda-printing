@@ -2,7 +2,7 @@ import { Button, Card, Input } from '@/components/design-core';
 import InputError from '@/components/input-error';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { CircleNotch, Pause, Play } from '@phosphor-icons/react';
-import { type FormEventHandler, type MouseEventHandler, useEffect, useRef, useState } from 'react';
+import { type FormEventHandler, useEffect, useState } from 'react';
 
 const loginSlides = [
     { image: 'Gambar1.jpeg', position: 'object-center', message: 'Bersama, kita cetak yang terbaik.' },
@@ -29,10 +29,6 @@ export default function Login({ status, canResetPassword, googleEnabled = false 
         password: '',
         remember: false,
     });
-    const googleChannel = useRef<BroadcastChannel | null>(null);
-
-    useEffect(() => () => googleChannel.current?.close(), []);
-
     useEffect(() => {
         const preference = window.matchMedia('(min-width: 48rem) and (prefers-reduced-motion: no-preference)');
         const update = () => setCanAutoPlay(preference.matches);
@@ -46,50 +42,6 @@ export default function Login({ status, canResetPassword, googleEnabled = false 
         const timer = window.setTimeout(() => setActiveSlide((activeSlide + 1) % loginSlides.length), 6000);
         return () => window.clearTimeout(timer);
     }, [activeSlide, isRotating]);
-
-    const openGooglePopup: MouseEventHandler<HTMLAnchorElement> = (event) => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-
-        const url = new URL(event.currentTarget.href);
-        const retryId = new URLSearchParams(window.location.search).get('popup');
-        if (retryId && /^[a-f0-9]{32}$/.test(retryId)) {
-            event.preventDefault();
-            url.searchParams.set('popup', retryId);
-            window.location.assign(url);
-            return;
-        }
-
-        if (typeof BroadcastChannel === 'undefined') return;
-
-        const popup = window.open('about:blank', '_blank', 'popup,width=520,height=680');
-        if (!popup) return;
-
-        event.preventDefault();
-        popup.opener = null;
-
-        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
-        googleChannel.current?.close();
-        const channel = new BroadcastChannel(`reda-google-${id}`);
-        googleChannel.current = channel;
-        channel.onmessage = ({ data }) => {
-            if (typeof data !== 'string') return;
-
-            let destination: URL;
-            try {
-                destination = new URL(data, window.location.href);
-            } catch {
-                return;
-            }
-            if (destination.origin !== window.location.origin || destination.protocol !== window.location.protocol) return;
-
-            channel.postMessage('close');
-            channel.close();
-            window.location.replace(destination);
-        };
-
-        url.searchParams.set('popup', id);
-        popup.location.replace(url);
-    };
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -182,8 +134,6 @@ export default function Login({ status, canResetPassword, googleEnabled = false 
                         <>
                             <a
                                 href="/auth/google/redirect"
-                                onClick={openGooglePopup}
-                                aria-label="Masuk dengan Google (membuka jendela pop-up)"
                                 className="focus-ring inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-ink shadow-[var(--shadow-xs)] transition-colors hover:bg-surface-hover active:scale-[0.985] md:h-[45px] md:text-md"
                             >
                                 <svg className="size-4 shrink-0 md:size-5" viewBox="0 0 24 24" aria-hidden="true">
