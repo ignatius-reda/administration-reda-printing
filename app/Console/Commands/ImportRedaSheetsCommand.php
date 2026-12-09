@@ -24,11 +24,13 @@ use Ramsey\Uuid\Uuid;
 
 class ImportRedaSheetsCommand extends Command
 {
+    private const IMPORT_MARKER = 'legacy_xlsx_imported';
+
     protected $signature = 'reda:import-xlsx
         {path : Path ke file .xlsx hasil export dari Google Sheets Reda Printing DB}
         {--dry-run : Hanya tampilkan ringkasan baris tanpa menulis ke database}';
 
-    protected $description = 'Import data historis dari export XLSX Google Sheets Reda Printing DB ke MySQL secara idempoten';
+    protected $description = 'Migrasi awal data historis dari export XLSX Google Sheets Reda Printing DB';
 
     public function handle(SheetsXlsxReader $reader): int
     {
@@ -76,8 +78,20 @@ class ImportRedaSheetsCommand extends Command
         }
 
         $counts = DB::transaction(function () use ($sheets, $rawSheets) {
-            // Imports can replace opening balances and ledger rows, including their loan bindings.
-            Loan::query()->orderBy('id')->lockForUpdate()->get(['id']);
+            $started = BusinessSetting::query()->insertOrIgnore([
+                'key' => self::IMPORT_MARKER,
+                'value' => now()->toIso8601String(),
+            ]);
+            if ($started === 0) {
+                return null;
+            }
+
+            if ($this->hasOperationalData()) {
+                BusinessSetting::query()->where('key', self::IMPORT_MARKER)->delete();
+
+                return null;
+            }
+
             $counts = [];
 
             $counts['business_settings'] = $this->importBusinessSettings($sheets['Info_Usaha'] ?? []);
@@ -123,6 +137,12 @@ class ImportRedaSheetsCommand extends Command
             return $counts;
         });
 
+        if ($counts === null) {
+            $this->error('Impor ditolak: migrasi hanya boleh dijalankan sekali pada database baru, sebelum ada data operasional.');
+
+            return self::FAILURE;
+        }
+
         $this->info('Import selesai dengan transaksi aman:');
         $this->table(
             ['Tabel MySQL', 'Diproses'],
@@ -130,6 +150,22 @@ class ImportRedaSheetsCommand extends Command
         );
 
         return self::SUCCESS;
+    }
+
+    private function hasOperationalData(): bool
+    {
+        foreach ([Customer::class, Order::class, FinanceEntry::class, Employee::class, Loan::class, Paper::class, RatePreset::class, Quote::class] as $model) {
+            if ($model::query()->exists()) {
+                return true;
+            }
+        }
+
+        return FinanceAccount::query()
+            ->whereNotIn('code', ['KAS-TUNAI', 'BANK-OPERASIONAL'])
+            ->orWhereNotNull('opening_balance')
+            ->orWhereNull('last_reason')
+            ->orWhere('last_reason', '!=', 'Akun awal')
+            ->exists();
     }
 
     /**
@@ -140,7 +176,7 @@ class ImportRedaSheetsCommand extends Command
         $n = 0;
         foreach ($rows as $r) {
             $key = trim((string) ($r['Key'] ?? ''));
-            if ($key === '') {
+            if ($key === '' || strcasecmp($key, self::IMPORT_MARKER) === 0) {
                 continue;
             }
             BusinessSetting::updateOrCreate(

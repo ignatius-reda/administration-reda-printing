@@ -8,6 +8,7 @@ use App\Models\FinanceAccount;
 use App\Models\OptionList;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Services\FinanceService;
 use App\Services\OrderCalculationService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
@@ -23,7 +24,10 @@ use Inertia\Response;
 
 class OrderController extends Controller
 {
-    public function __construct(private readonly OrderCalculationService $calc) {}
+    public function __construct(
+        private readonly OrderCalculationService $calc,
+        private readonly FinanceService $finance,
+    ) {}
 
     public function index(Request $request): Response
     {
@@ -206,6 +210,7 @@ class OrderController extends Controller
         }
 
         return DB::transaction(function () use ($data, $existing) {
+            $jobNo = $existing ? $existing->job_no : $this->calc->nextJobNumber();
             $customer = $this->calc->upsertCustomer(
                 $data['customer_name'],
                 $data['customer_phone'] ?? null,
@@ -230,7 +235,7 @@ class OrderController extends Controller
                 $order->details()->delete();
             } else {
                 $order = Order::create([
-                    'job_no' => $this->calc->nextJobNumber(),
+                    'job_no' => $jobNo,
                     'customer_id' => $customer->id,
                     'customer_name' => $customer->name,
                     'customer_phone' => $data['customer_phone'] ?? '',
@@ -332,6 +337,10 @@ class OrderController extends Controller
 
     public function updateInvoice(Request $request, Order $order): RedirectResponse
     {
+        if ($request->integer('dp_amount') > 0 && $request->input('payment_date') === null) {
+            $request->merge(['payment_date' => Carbon::now('Asia/Jakarta')->toDateString()]);
+        }
+
         $data = $request->validate([
             'quantity_count' => ['nullable', 'integer', 'min:1', 'max:1000000000'],
             'quantity_unit' => ['nullable', 'string', 'max:30'],
@@ -367,7 +376,7 @@ class OrderController extends Controller
             'items.*.components_json.*.value' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
             'dp_amount' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'payment_account_id' => ['nullable', 'exists:finance_accounts,id'],
-            'payment_date' => ['nullable', 'date', 'before_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()],
+            'payment_date' => ['nullable', ...$this->finance->ledgerDateRules()],
             'payment_request_id' => ['nullable', 'string', 'max:100'],
             'confirm_duplicate' => ['nullable', 'boolean'],
         ]);
@@ -379,6 +388,7 @@ class OrderController extends Controller
         }
 
         DB::transaction(function () use ($order, $data, $unit, $dpAmount, $request) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
             $produksi = null;
             $rawItems = $data['items'] ?? [];
 
@@ -466,7 +476,7 @@ class OrderController extends Controller
                     $order,
                     $dpAmount,
                     (int) $data['payment_account_id'],
-                    ! empty($data['payment_date']) ? $data['payment_date'] : Carbon::now('Asia/Jakarta')->toDateString(),
+                    $data['payment_date'],
                     'DP',
                     'DP / pembayaran dari form invoice',
                     $data['payment_request_id'] ?? null,
@@ -531,18 +541,15 @@ class OrderController extends Controller
         $data = $request->validate([
             'amount' => ['required', 'integer', 'min:1', 'max:1000000000000'],
             'account_id' => ['required', 'exists:finance_accounts,id'],
-            'payment_date' => ['required', 'date', 'before_or_equal:'.Carbon::now('Asia/Jakarta')->toDateString()],
+            'payment_date' => ['required', ...$this->finance->ledgerDateRules()],
             'method' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'request_id' => ['nullable', 'string', 'max:100'],
             'confirm_duplicate' => ['nullable', 'boolean'],
         ]);
 
-        if ($order->production_status === 'Batal') {
-            throw ValidationException::withMessages(['amount' => 'Job sudah dibatalkan.']);
-        }
-
         DB::transaction(function () use ($order, $data, $request) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
             $this->recordPayment(
                 $order,
                 (int) $data['amount'],
@@ -571,6 +578,10 @@ class OrderController extends Controller
         bool $confirmDuplicate,
         ?int $userId
     ): Payment {
+        if ($order->production_status === 'Batal') {
+            throw ValidationException::withMessages(['amount' => 'Job sudah dibatalkan.']);
+        }
+
         if ($requestId) {
             $retry = Payment::query()->where('request_id', $requestId)->first();
             if ($retry) {
@@ -612,6 +623,7 @@ class OrderController extends Controller
     public function destroyInvoice(Order $order): RedirectResponse
     {
         DB::transaction(function () use ($order) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
             $order->invoiceItems()->delete();
             $paid = (int) $order->payments()->where('is_active', true)->sum('amount');
             $order->update([
@@ -638,19 +650,17 @@ class OrderController extends Controller
 
     public function destroyJob(Order $order): RedirectResponse
     {
-        $finStart = BusinessSetting::getValue('Finance_Start_Date', '2026-10-19') ?: '2026-10-19';
-        $hasProtectedPayment = $order->payments()
-            ->whereDate('payment_date', '>=', $finStart)
-            ->exists();
-
-        if ($hasProtectedPayment) {
-            return back()->withErrors([
-                'job' => 'Job memiliki pembayaran dalam buku kas baru. Ubah status menjadi Batal agar riwayat uang tidak terhapus.',
-            ]);
-        }
-
         $jobNo = $order->job_no;
         DB::transaction(function () use ($order) {
+            $sequence = $this->calc->lockJobSequence();
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($order->payments()->whereDate('payment_date', '>=', $this->finance->startDate())->exists()) {
+                throw ValidationException::withMessages([
+                    'job' => 'Job memiliki pembayaran dalam buku kas baru. Ubah status menjadi Batal agar riwayat uang tidak terhapus.',
+                ]);
+            }
+
+            $this->calc->preserveJobNumber($sequence, $order->job_no);
             $order->payments()->delete();
             $order->delete();
         });

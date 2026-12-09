@@ -106,6 +106,98 @@ class OrderWorkflowTest extends TestCase
             ->assertHeader('content-type', 'application/pdf');
     }
 
+    public function test_job_numbers_are_not_reused_after_deleting_legacy_or_new_jobs(): void
+    {
+        $legacy = Order::create([
+            'job_no' => 'INV-RPE/701',
+            'customer_name' => 'CV Lama',
+            'segment' => 'broker',
+            'title' => 'Job lama',
+            'entry_date' => '2026-11-01',
+        ]);
+        $payload = [
+            'segment' => 'broker',
+            'customer_name' => 'CV Baru',
+            'title' => 'Job pengganti',
+            'priority' => 'Biasa',
+            'details' => [['print_type' => 'Buku']],
+        ];
+
+        $this->delete("/jobs/{$legacy->id}")->assertRedirect(route('jobs.index'));
+        $this->post('/spk', $payload)->assertSessionHasNoErrors();
+        $created = Order::firstOrFail();
+        $this->assertSame('INV-RPE/702', $created->job_no);
+
+        $this->delete("/jobs/{$created->id}")->assertRedirect(route('jobs.index'));
+        $this->post('/spk', $payload)->assertSessionHasNoErrors();
+        $this->assertSame('INV-RPE/703', Order::firstOrFail()->job_no);
+    }
+
+    public function test_all_customer_payment_forms_use_the_same_finance_start_date(): void
+    {
+        $order = Order::create([
+            'job_no' => 'INV-RPE/701',
+            'customer_name' => 'CV Pelanggan',
+            'segment' => 'broker',
+            'title' => 'Job pembayaran',
+            'entry_date' => '2026-10-19',
+            'total' => 10000,
+            'remaining' => 10000,
+        ]);
+        $accountId = FinanceAccount::firstOrFail()->id;
+        $invoice = [
+            'due_date' => '2026-10-25',
+            'items' => [['description' => 'Cetak', 'qty' => 1, 'unit_price' => 10000]],
+            'dp_amount' => 2000,
+            'payment_account_id' => $accountId,
+        ];
+        $job = ['amount' => 3000, 'account_id' => $accountId];
+        $finance = $job + ['kind' => 'CUSTOMER', 'order_id' => $order->id, 'description' => 'Pembayaran'];
+
+        $this->postJson("/jobs/{$order->id}/payments", $job + ['payment_date' => '2026-10-18'])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_date');
+        $this->putJson("/invoices/{$order->id}", $invoice + ['payment_date' => '2026-10-18'])
+            ->assertUnprocessable()->assertJsonValidationErrors('payment_date');
+        $this->postJson('/finance/entries', $finance + ['entry_date' => '2026-10-18'])
+            ->assertUnprocessable()->assertJsonValidationErrors('entry_date');
+        $this->assertDatabaseCount('payments', 0);
+
+        $this->put("/invoices/{$order->id}", $invoice + ['payment_date' => '2026-10-19'])->assertSessionHasNoErrors();
+        $this->post("/jobs/{$order->id}/payments", $job + ['payment_date' => '2026-10-19'])->assertSessionHasNoErrors();
+        $this->post('/finance/entries', array_replace($finance, ['entry_date' => '2026-10-19', 'amount' => 1000]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(6000, $order->fresh()->paid);
+        $this->assertSame(4000, $order->fresh()->remaining);
+        $this->assertDatabaseCount('payments', 3);
+    }
+
+    public function test_payment_rechecks_job_status_after_route_binding(): void
+    {
+        $order = Order::create([
+            'job_no' => 'INV-RPE/701',
+            'customer_name' => 'CV Pelanggan',
+            'segment' => 'broker',
+            'title' => 'Job dibatalkan',
+            'entry_date' => '2026-10-19',
+            'production_status' => 'Baru',
+        ]);
+        $changed = false;
+        Order::retrieved(function (Order $loaded) use ($order, &$changed) {
+            if (! $changed && $loaded->id === $order->id) {
+                $changed = true;
+                Order::whereKey($order->id)->update(['production_status' => 'Batal']);
+            }
+        });
+
+        $this->postJson("/jobs/{$order->id}/payments", [
+            'amount' => 1000,
+            'account_id' => FinanceAccount::firstOrFail()->id,
+            'payment_date' => '2026-10-19',
+        ])->assertUnprocessable()->assertJsonValidationErrors('amount');
+        $this->assertDatabaseCount('payments', 0);
+    }
+
     public function test_real_segment_invoice_calculates_production_cost_and_margin(): void
     {
         $this->post('/spk', [

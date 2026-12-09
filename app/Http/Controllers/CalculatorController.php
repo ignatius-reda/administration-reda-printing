@@ -119,6 +119,7 @@ class CalculatorController extends Controller
     public function convertToSpk(Quote $quote): RedirectResponse
     {
         $order = DB::transaction(function () use ($quote) {
+            $jobNo = $this->orders->nextJobNumber();
             $customer = $this->orders->upsertCustomer(
                 $quote->customer_name ?: 'Customer Penawaran',
                 $quote->phone,
@@ -126,7 +127,7 @@ class CalculatorController extends Controller
             );
 
             $order = Order::create([
-                'job_no' => $this->orders->nextJobNumber(),
+                'job_no' => $jobNo,
                 'customer_id' => $customer->id,
                 'customer_name' => $customer->name,
                 'customer_phone' => $quote->phone ?? '',
