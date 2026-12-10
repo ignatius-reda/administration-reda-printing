@@ -5,7 +5,6 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\OrderController;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
 Route::get('/', function () {
     return auth()->guard()->check()
@@ -34,6 +33,7 @@ Route::middleware(['auth'])->group(function () {
 
     // Invoice
     Route::get('invoices', [OrderController::class, 'invoiceForm'])->name('invoices.index');
+    Route::post('invoices', [OrderController::class, 'storeInvoice'])->name('invoices.store');
     Route::get('invoices/{order}', [OrderController::class, 'invoiceForm'])->name('invoices.edit');
     Route::put('invoices/{order}', [OrderController::class, 'updateInvoice'])->name('invoices.update');
     Route::delete('invoices/{order}', [OrderController::class, 'destroyInvoice'])->name('invoices.destroy');
@@ -54,11 +54,13 @@ Route::middleware(['auth'])->group(function () {
     Route::put('calculator/quotes/{quote}', [CalculatorController::class, 'updateQuote'])->name('calculator.quotes.update');
     Route::delete('calculator/quotes/{quote}', [CalculatorController::class, 'destroyQuote'])->name('calculator.quotes.destroy');
     Route::post('calculator/quotes/{quote}/to-spk', [CalculatorController::class, 'convertToSpk'])->name('calculator.quotes.toSpk');
+    Route::post('calculator/quotes/{quote}/to-invoice', [CalculatorController::class, 'convertToInvoice'])->name('calculator.quotes.toInvoice');
+    Route::get('calculator/quotes/{quote}/pdf', [CalculatorController::class, 'quotePdf'])->name('calculator.quotes.pdf');
     Route::post('calculator/presets', [CalculatorController::class, 'storePreset'])->name('calculator.presets.store');
     Route::delete('calculator/presets/{preset}', [CalculatorController::class, 'destroyPreset'])->name('calculator.presets.destroy');
     Route::post('calculator/papers', [CalculatorController::class, 'storePaper'])->name('calculator.papers.store');
     Route::delete('calculator/papers/{paper}', [CalculatorController::class, 'destroyPaper'])->name('calculator.papers.destroy');
 });
 
-require __DIR__ . '/settings.php';
-require __DIR__ . '/auth.php';
+require __DIR__.'/settings.php';
+require __DIR__.'/auth.php';

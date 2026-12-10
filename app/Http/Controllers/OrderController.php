@@ -42,6 +42,7 @@ class OrderController extends Controller
         $todayIso = Carbon::now('Asia/Jakarta')->toDateString();
 
         $orders = Order::query()
+            ->withCount('details')
             ->where('segment', $segment)
             ->when($search !== '', function ($query) use ($search) {
                 $like = '%'.$search.'%';
@@ -85,6 +86,7 @@ class OrderController extends Controller
                     'paid' => (int) $order->paid,
                     'remaining' => (int) $order->remaining,
                     'margin' => (int) $order->margin,
+                    'has_spk' => (int) $order->details_count > 0,
                     'has_invoice' => $order->total > 0 || $order->invoice_date !== null,
                     'is_late' => $deadline !== '' && $deadline < $todayIso && ! in_array($order->production_status, ['Siap Diambil', 'Selesai', 'Batal'], true),
                 ];
@@ -281,7 +283,6 @@ class OrderController extends Controller
 
         $order?->load(['invoiceItems', 'customer']);
         $today = Carbon::now('Asia/Jakarta');
-        $defaultTempoDays = (int) (BusinessSetting::getValue('Jatuh_Tempo_Hari', '14') ?: 14);
 
         $jobOptions = Order::query()
             ->where('segment', $segment)
@@ -290,15 +291,12 @@ class OrderController extends Controller
             ->limit(100)
             ->get(['id', 'job_no', 'customer_name', 'title']);
 
-        $dueDefault = $order?->due_date?->toDateString()
-            ?: ($order?->invoice_date
-                ? $order->invoice_date->copy()->addDays($defaultTempoDays)->toDateString()
-                : $today->copy()->addDays($defaultTempoDays)->toDateString());
-
         return Inertia::render('invoices/form', [
             'segment' => $segment,
             'todayIso' => $today->toDateString(),
+            'isCreating' => ! $order && $request->boolean('new'),
             'jobOptions' => $jobOptions,
+            'customers' => Customer::query()->orderBy('name')->get(['id', 'name', 'phone']),
             'accounts' => FinanceAccount::query()->where('is_active', true)->orderBy('id')->get(['id', 'code', 'name']),
             'order' => $order ? [
                 'id' => $order->id,
@@ -307,7 +305,7 @@ class OrderController extends Controller
                 'customer_name' => $order->customer_name,
                 'title' => $order->title,
                 'deadline' => $order->deadline?->toDateString() ?? '',
-                'due_date' => $dueDefault,
+                'due_date' => $order->due_date?->toDateString() ?? '',
                 'print_completed_date' => $order->print_completed_date?->toDateString() ?? '',
                 'quantity_count' => $order->quantity_count,
                 'quantity_unit' => $order->quantity_unit ?: 'buku',
@@ -335,23 +333,86 @@ class OrderController extends Controller
         ]);
     }
 
+    public function storeInvoice(Request $request): RedirectResponse
+    {
+        $segment = in_array($request->input('segment'), ['broker', 'real'], true)
+            ? (string) $request->input('segment')
+            : 'broker';
+
+        $data = $this->validateInvoiceRequest($request, $segment, [
+            'segment' => ['required', 'in:broker,real'],
+            'customer_name' => ['required', 'string', 'max:150'],
+            'customer_phone' => ['nullable', 'string', 'max:40'],
+            'title' => ['required', 'string', 'max:200'],
+            'invoice_date' => ['nullable', 'date'],
+        ]);
+
+        $order = DB::transaction(function () use ($data, $segment, $request) {
+            $customer = $this->calc->upsertCustomer(
+                $data['customer_name'],
+                $data['customer_phone'] ?? null,
+                null,
+            );
+            $invoiceDate = ! empty($data['invoice_date'])
+                ? $data['invoice_date']
+                : Carbon::now('Asia/Jakarta')->toDateString();
+
+            $order = Order::create([
+                'job_no' => $this->calc->nextJobNumber(),
+                'customer_id' => $customer->id,
+                'customer_name' => $customer->name,
+                'customer_phone' => $customer->phone,
+                'segment' => $segment,
+                'title' => trim($data['title']),
+                'order_type' => 'Lainnya',
+                'entry_date' => $invoiceDate,
+                'deadline' => null,
+                'priority' => 'Biasa',
+                'production_status' => 'Baru',
+                'invoice_date' => $invoiceDate,
+            ]);
+
+            $this->persistInvoiceData($order, $data, $request);
+
+            return $order->fresh();
+        });
+
+        return redirect()
+            ->route('invoices.edit', ['order' => $order->id])
+            ->with('success', "Invoice {$order->job_no} berhasil dibuat.");
+    }
+
     public function updateInvoice(Request $request, Order $order): RedirectResponse
+    {
+        $data = $this->validateInvoiceRequest($request, $order->segment);
+
+        DB::transaction(function () use ($order, $data, $request) {
+            $locked = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $this->persistInvoiceData($locked, $data, $request);
+        });
+
+        return redirect()
+            ->route('invoices.edit', ['order' => $order->id])
+            ->with('success', "Invoice {$order->job_no} berhasil disimpan.");
+    }
+
+    private function validateInvoiceRequest(Request $request, string $segment, array $extraRules = []): array
     {
         if ($request->integer('dp_amount') > 0 && $request->input('payment_date') === null) {
             $request->merge(['payment_date' => Carbon::now('Asia/Jakarta')->toDateString()]);
         }
 
-        $data = $request->validate([
+        $data = $request->validate(array_merge($extraRules, [
             'quantity_count' => ['nullable', 'integer', 'min:1', 'max:1000000000'],
             'quantity_unit' => ['nullable', 'string', 'max:30'],
-            'due_date' => ['required', 'date'],
+            'due_date' => ['nullable', 'date'],
             'print_completed_date' => ['nullable', 'date'],
             'extra_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'discount' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'ppn_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'material_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
             'other_cost' => ['nullable', 'integer', 'min:0', 'max:1000000000000'],
-            'calculation' => [Rule::excludeIf($order->segment !== 'real'), 'required', 'array:rows,mode,nilai'],
+            'calculation' => [Rule::excludeIf($segment !== 'real'), 'required', 'array:rows,mode,nilai'],
             'calculation.rows' => ['sometimes', 'required', 'array', 'list', 'min:1', 'max:100'],
             'calculation.rows.*' => ['required', 'array:nama,satuan,qty,harga'],
             'calculation.rows.*.nama' => ['required', 'string', 'max:255'],
@@ -360,7 +421,7 @@ class OrderController extends Controller
             'calculation.rows.*.harga' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
             'calculation.mode' => ['sometimes', 'required', 'in:persen,rupiah'],
             'calculation.nilai' => ['sometimes', 'required', 'numeric', 'min:0', 'max:1000000000000'],
-            'items' => [Rule::excludeIf($order->segment === 'real'), 'required', 'array', 'list', 'min:1', 'max:100'],
+            'items' => [Rule::excludeIf($segment === 'real'), 'required', 'array', 'list', 'min:1', 'max:100'],
             'items.*' => ['required', 'array:item_type,description,qty,unit,unit_price,folds,calc_mode,components_json,fixed_cost'],
             'items.*.item_type' => ['nullable', 'string', 'max:30'],
             'items.*.description' => ['nullable', 'string', 'max:255'],
@@ -379,144 +440,185 @@ class OrderController extends Controller
             'payment_date' => ['nullable', ...$this->finance->ledgerDateRules()],
             'payment_request_id' => ['nullable', 'string', 'max:100'],
             'confirm_duplicate' => ['nullable', 'boolean'],
-        ]);
+        ]));
 
-        $unit = trim((string) ($data['quantity_unit'] ?? 'buku')) ?: 'buku';
         $dpAmount = (int) ($data['dp_amount'] ?? 0);
         if ($dpAmount > 0 && empty($data['payment_account_id'])) {
             throw ValidationException::withMessages(['payment_account_id' => 'Pilih kas/rekening penerima pembayaran DP.']);
         }
 
-        DB::transaction(function () use ($order, $data, $unit, $dpAmount, $request) {
-            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
-            $produksi = null;
-            $rawItems = $data['items'] ?? [];
+        return $data;
+    }
 
-            if ($order->segment === 'real') {
-                $qty = (int) ($data['quantity_count'] ?? 0);
-                $produksi = $this->calc->calculateRealProduction($data['calculation'] ?? [], $qty);
-                $rawItems = [[
-                    'item_type' => 'Produk',
-                    'description' => $order->title,
-                    'qty' => $qty,
-                    'unit' => $unit,
-                    'unit_price' => $produksi['harga'],
-                    'calc_mode' => 'unit',
-                ]];
-            }
+    private function persistInvoiceData(Order $order, array $data, Request $request): void
+    {
+        $unit = trim((string) ($data['quantity_unit'] ?? 'buku')) ?: 'buku';
+        $dpAmount = (int) ($data['dp_amount'] ?? 0);
+        $produksi = null;
+        $rawItems = $data['items'] ?? [];
 
-            $subtotal = 0;
-            $preparedItems = [];
+        if ($order->segment === 'real') {
+            $qty = (int) ($data['quantity_count'] ?? 0);
+            $produksi = $this->calc->calculateRealProduction($data['calculation'] ?? [], $qty);
+            $rawItems = [[
+                'item_type' => 'Produk',
+                'description' => $order->title,
+                'qty' => $qty,
+                'unit' => $unit,
+                'unit_price' => $produksi['harga'],
+                'calc_mode' => 'unit',
+            ]];
+        }
 
-            foreach ($rawItems as $row) {
-                $type = (string) ($row['item_type'] ?? 'Cetak');
-                if ($type === 'Lipat') {
-                    $qty = (float) ($row['qty'] ?? 0);
-                    $folds = max(1, (int) ($row['folds'] ?? 1));
-                    if ($qty <= 0) {
-                        throw ValidationException::withMessages(['items' => 'Jumlah lembar lipat harus positif.']);
-                    }
-                    $lipat = $this->calc->calculateLipat($qty, $folds);
-                    $subtotal += $lipat['total'];
-                    $preparedItems[] = [
-                        'line_no' => count($preparedItems) + 1,
-                        'item_type' => 'Lipat',
-                        'description' => trim((string) ($row['description'] ?? 'Lipat')) ?: 'Lipat',
-                        'qty' => $qty,
-                        'unit' => 'lembar',
-                        'unit_price' => $lipat['fix'],
-                        'subtotal' => $lipat['total'],
-                        'folds' => $folds,
-                        'calc_mode' => 'unit',
-                        'components_json' => [],
-                        'fixed_cost' => 0,
-                        'formula_text' => '',
-                    ];
-                } else {
-                    $desc = trim((string) ($row['description'] ?? ''));
-                    if ($desc === '') {
-                        throw ValidationException::withMessages(['items' => 'Keterangan tagihan wajib diisi.']);
-                    }
-                    $res = $this->calc->calculateInvoiceItem($row);
-                    $subtotal += $res['total'];
-                    $preparedItems[] = [
-                        'line_no' => count($preparedItems) + 1,
-                        'item_type' => $type,
-                        'description' => $desc,
-                        'qty' => $res['qty'],
-                        'unit' => $produksi ? $unit : ($type === 'Cetak' ? 'plat' : ($row['unit'] ?? '')),
-                        'unit_price' => $res['price'],
-                        'subtotal' => $res['total'],
-                        'folds' => null,
-                        'calc_mode' => $res['mode'],
-                        'components_json' => $res['components'],
-                        'fixed_cost' => $res['fixed'],
-                        'formula_text' => $res['formula'],
-                    ];
+        $subtotal = 0;
+        $preparedItems = [];
+
+        foreach ($rawItems as $row) {
+            $type = (string) ($row['item_type'] ?? 'Cetak');
+            $manualUnit = trim((string) ($row['unit'] ?? ''));
+
+            if ($type === 'Lipat') {
+                $qty = (float) ($row['qty'] ?? 0);
+                $folds = max(1, (int) ($row['folds'] ?? 1));
+                if ($qty <= 0) {
+                    throw ValidationException::withMessages(['items' => 'Jumlah lembar lipat harus positif.']);
                 }
+                $lipat = $this->calc->calculateLipat($qty, $folds);
+                $subtotal += $lipat['total'];
+                $preparedItems[] = [
+                    'line_no' => count($preparedItems) + 1,
+                    'item_type' => 'Lipat',
+                    'description' => trim((string) ($row['description'] ?? 'Lipat')) ?: 'Lipat',
+                    'qty' => $qty,
+                    'unit' => $manualUnit !== '' ? $manualUnit : 'lembar',
+                    'unit_price' => $lipat['fix'],
+                    'subtotal' => $lipat['total'],
+                    'folds' => $folds,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                    'formula_text' => '',
+                ];
+            } elseif ($type === 'Druk') {
+                $desc = trim((string) ($row['description'] ?? ''));
+                if ($desc === '') {
+                    throw ValidationException::withMessages(['items' => 'Keterangan druk wajib diisi.']);
+                }
+                $sheets = (float) ($row['qty'] ?? 0);
+                $plates = max(1, (int) ($row['folds'] ?? 1));
+                $rate = max(0.0, (float) ($row['unit_price'] ?? 0));
+                $lineTotal = (int) round($sheets * $plates * $rate);
+                if ($sheets <= 0 || $lineTotal <= 0 || $lineTotal > 1_000_000_000_000) {
+                    throw ValidationException::withMessages(['items' => 'Isi jumlah lembar, plat, dan tarif druk dengan angka positif.']);
+                }
+                $subtotal += $lineTotal;
+                $preparedItems[] = [
+                    'line_no' => count($preparedItems) + 1,
+                    'item_type' => 'Druk',
+                    'description' => $desc,
+                    'qty' => $sheets,
+                    'unit' => $manualUnit !== '' ? $manualUnit : 'lembar',
+                    'unit_price' => $rate,
+                    'subtotal' => $lineTotal,
+                    'folds' => $plates,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                    'formula_text' => number_format($sheets, 0, ',', '.').' × '.number_format($plates, 0, ',', '.').' plat × Rp '.number_format($rate, 0, ',', '.'),
+                ];
+            } else {
+                $desc = trim((string) ($row['description'] ?? ''));
+                if ($desc === '') {
+                    throw ValidationException::withMessages(['items' => 'Keterangan tagihan wajib diisi.']);
+                }
+                $res = $this->calc->calculateInvoiceItem($row);
+                $subtotal += $res['total'];
+
+                $unitLabel = $produksi ? $unit : $manualUnit;
+                $formulaText = $res['formula'];
+                if ($type === 'Model') {
+                    $unitLabel = $manualUnit !== '' ? $manualUnit : 'plat';
+                    $formulaText = $res['price'] <= 0
+                        ? number_format($res['qty'], 0, ',', '.').' plat · disediakan customer'
+                        : number_format($res['qty'], 0, ',', '.').' plat × Rp '.number_format($res['price'], 0, ',', '.');
+                } elseif ($type === 'Ongkos Cetak') {
+                    $unitLabel = $manualUnit !== '' ? $manualUnit : 'plat';
+                    $formulaText = number_format($res['qty'], 0, ',', '.').' plat × Rp '.number_format($res['price'], 0, ',', '.').' (1.000 lembar pertama)';
+                }
+
+                $preparedItems[] = [
+                    'line_no' => count($preparedItems) + 1,
+                    'item_type' => $type,
+                    'description' => $desc,
+                    'qty' => $res['qty'],
+                    'unit' => $unitLabel,
+                    'unit_price' => $res['price'],
+                    'subtotal' => $res['total'],
+                    'folds' => null,
+                    'calc_mode' => $res['mode'],
+                    'components_json' => $res['components'],
+                    'fixed_cost' => $res['fixed'],
+                    'formula_text' => $formulaText,
+                ];
             }
+        }
 
-            if ($preparedItems === []) {
-                throw ValidationException::withMessages(['items' => 'Isi minimal satu baris tagihan.']);
-            }
+        if ($preparedItems === []) {
+            throw ValidationException::withMessages(['items' => 'Isi minimal satu baris tagihan.']);
+        }
 
-            $extra = (int) ($data['extra_cost'] ?? 0);
-            $discount = (int) ($data['discount'] ?? 0);
-            if ($discount > $subtotal + $extra) {
-                throw ValidationException::withMessages(['discount' => 'Diskon tidak boleh melebihi subtotal ditambah biaya tambahan.']);
-            }
+        $extra = (int) ($data['extra_cost'] ?? 0);
+        $discount = (int) ($data['discount'] ?? 0);
+        if ($discount > $subtotal + $extra) {
+            throw ValidationException::withMessages(['discount' => 'Diskon tidak boleh melebihi subtotal ditambah biaya tambahan.']);
+        }
 
-            $order->invoiceItems()->delete();
-            foreach ($preparedItems as $item) {
-                $order->invoiceItems()->create($item);
-            }
+        $order->invoiceItems()->delete();
+        foreach ($preparedItems as $item) {
+            $order->invoiceItems()->create($item);
+        }
 
-            if ($dpAmount > 0) {
-                $this->recordPayment(
-                    $order,
-                    $dpAmount,
-                    (int) $data['payment_account_id'],
-                    $data['payment_date'],
-                    'DP',
-                    'DP / pembayaran dari form invoice',
-                    $data['payment_request_id'] ?? null,
-                    (bool) ($data['confirm_duplicate'] ?? false),
-                    $request->user()?->id,
-                );
-            }
+        if ($dpAmount > 0) {
+            $this->recordPayment(
+                $order,
+                $dpAmount,
+                (int) $data['payment_account_id'],
+                $data['payment_date'],
+                'DP',
+                'DP / pembayaran dari form invoice',
+                $data['payment_request_id'] ?? null,
+                (bool) ($data['confirm_duplicate'] ?? false),
+                $request->user()?->id,
+            );
+        }
 
-            $ppn = (float) ($data['ppn_percent'] ?? 0);
-            $dpp = ($subtotal + $extra) - $discount;
-            $ppnRp = (int) round($dpp * $ppn / 100);
-            $total = $dpp + $ppnRp;
+        $ppn = (float) ($data['ppn_percent'] ?? 0);
+        $dpp = ($subtotal + $extra) - $discount;
+        $ppnRp = (int) round($dpp * $ppn / 100);
+        $total = $dpp + $ppnRp;
 
-            $materialCost = $produksi ? $produksi['biaya'] : (int) ($data['material_cost'] ?? 0);
-            $otherCost = $produksi ? 0 : (int) ($data['other_cost'] ?? 0);
-            $paid = (int) $order->payments()->where('is_active', true)->sum('amount');
+        $materialCost = $produksi ? $produksi['biaya'] : (int) ($data['material_cost'] ?? 0);
+        $otherCost = $produksi ? 0 : (int) ($data['other_cost'] ?? 0);
+        $paid = (int) $order->payments()->where('is_active', true)->sum('amount');
 
-            $order->update([
-                'subtotal' => $subtotal,
-                'extra_cost' => $extra,
-                'discount' => $discount,
-                'ppn_percent' => $ppn,
-                'total' => $total,
-                'paid' => $paid,
-                'remaining' => $total - $paid,
-                'material_cost' => $materialCost,
-                'other_cost' => $otherCost,
-                'margin' => $dpp - $materialCost - $otherCost,
-                'invoice_date' => $order->invoice_date ?? Carbon::now('Asia/Jakarta')->toDateString(),
-                'due_date' => $data['due_date'],
-                'print_completed_date' => ! empty($data['print_completed_date']) ? $data['print_completed_date'] : null,
-                'quantity_count' => $data['quantity_count'] ?? null,
-                'quantity_unit' => $unit,
-                'calculation_json' => $produksi ? $produksi['kalkulasi'] : $order->calculation_json,
-            ]);
-        });
-
-        return redirect()
-            ->route('invoices.edit', ['order' => $order->id])
-            ->with('success', "Invoice {$order->job_no} berhasil disimpan.");
+        $order->update([
+            'subtotal' => $subtotal,
+            'extra_cost' => $extra,
+            'discount' => $discount,
+            'ppn_percent' => $ppn,
+            'total' => $total,
+            'paid' => $paid,
+            'remaining' => $total - $paid,
+            'material_cost' => $materialCost,
+            'other_cost' => $otherCost,
+            'margin' => $dpp - $materialCost - $otherCost,
+            'invoice_date' => $order->invoice_date ?? Carbon::now('Asia/Jakarta')->toDateString(),
+            'due_date' => ! empty($data['due_date']) ? $data['due_date'] : null,
+            'print_completed_date' => ! empty($data['print_completed_date']) ? $data['print_completed_date'] : null,
+            'quantity_count' => $data['quantity_count'] ?? null,
+            'quantity_unit' => $unit,
+            'calculation_json' => $produksi ? $produksi['kalkulasi'] : $order->calculation_json,
+        ]);
     }
 
     public function updateStatus(Request $request, Order $order): RedirectResponse
@@ -671,6 +773,10 @@ class OrderController extends Controller
     public function spkPdf(Order $order): HttpResponse
     {
         $order->load(['details', 'customer', 'invoiceItems']);
+        if ($order->details->isEmpty()) {
+            abort(422, 'Rincian SPK masih kosong. Isi dulu di halaman SPK.');
+        }
+
         $info = BusinessSetting::query()->pluck('value', 'key')->all();
         $platTotal = $order->invoiceItems->where('item_type', 'Cetak')->sum('qty');
 
@@ -703,6 +809,7 @@ class OrderController extends Controller
             'ppnRp' => $ppnRp,
             'lipatBatas' => OrderCalculationService::LIPAT_BATAS,
             'logoPath' => public_path('images/reda-logo.jpg'),
+            'signaturePath' => public_path('images/invoice-signature.png'),
         ])->setPaper('a4', 'portrait');
 
         $filename = 'INVOICE_'.Str::slug($order->customer_name).'_'.Str::slug($order->job_no).'.pdf';

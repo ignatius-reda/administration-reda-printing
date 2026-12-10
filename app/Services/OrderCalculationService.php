@@ -170,7 +170,8 @@ class OrderCalculationService
         if (mb_strlen($formula) > 255) {
             throw ValidationException::withMessages(['items' => 'Ringkas nama komponen harga agar rumus maksimal 255 karakter.']);
         }
-        if ($total <= 0 || $total > 1_000_000_000_000) {
+        $allowZero = (string) ($item['item_type'] ?? '') === 'Model';
+        if (($allowZero ? $total < 0 : $total <= 0) || $total > 1_000_000_000_000) {
             throw ValidationException::withMessages(['items' => 'Total baris tagihan harus positif dan maksimal 1 triliun.']);
         }
 

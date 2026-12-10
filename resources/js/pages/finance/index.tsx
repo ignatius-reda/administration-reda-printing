@@ -9,6 +9,7 @@ import {
     DialogFooter,
     DialogTitle,
     Input,
+    NumericInput,
     Select,
     toast,
 } from '@/components/design-core';
@@ -759,32 +760,23 @@ export default function FinanceIndex({ period, report }: Props) {
                                     <>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Gaji pokok (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.salary_base}
-                                                onChange={(e) => txForm.setData('salary_base', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('salary_base', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Lembur / tambahan (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.salary_extra}
-                                                onChange={(e) => txForm.setData('salary_extra', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('salary_extra', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Potongan (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.salary_deduction}
-                                                onChange={(e) => txForm.setData('salary_deduction', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('salary_deduction', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                     </>
@@ -808,32 +800,23 @@ export default function FinanceIndex({ period, report }: Props) {
                                     <>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Pokok (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.principal}
-                                                onChange={(e) => txForm.setData('principal', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('principal', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Bunga (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.interest}
-                                                onChange={(e) => txForm.setData('interest', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('interest', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                             <span>Admin / denda (Rp)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={txForm.data.fee}
-                                                onChange={(e) => txForm.setData('fee', e.target.value)}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => txForm.setData('fee', val > 0 ? String(val) : '')}
                                             />
                                         </label>
                                     </>
@@ -845,14 +828,11 @@ export default function FinanceIndex({ period, report }: Props) {
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Nominal (Rp) *</span>
-                                    <Input
-                                        type="number"
+                                    <NumericInput
                                         required
-                                        min={1}
                                         value={txForm.data.amount}
-                                        onChange={(e) => txForm.setData('amount', e.target.value)}
-                                        placeholder="Contoh: 250000"
-                                        className="tabular-nums"
+                                        onValueChange={(val) => txForm.setData('amount', val > 0 ? String(val) : '')}
+                                        placeholder="Contoh: 250.000"
                                     />
                                 </label>
                                 {['EXPENSE', 'STOCK', 'ASSET', 'OWNER', 'OTHER_IN'].includes(txForm.data.kind) && (
@@ -934,13 +914,9 @@ export default function FinanceIndex({ period, report }: Props) {
                         )}
                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                             <span>Nominal saldo (Rp) *</span>
-                            <Input
-                                type="number"
-                                min={0}
-                                required
+                            <NumericInput
                                 value={balForm.data.amount}
-                                onChange={(e) => balForm.setData('amount', e.target.value)}
-                                className="tabular-nums"
+                                onValueChange={(val) => balForm.setData('amount', String(val))}
                             />
                         </label>
                         <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
@@ -977,12 +953,9 @@ export default function FinanceIndex({ period, report }: Props) {
                         {masterEntity === 'account' && (
                             <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                 <span>Saldo awal (opsional, Rp)</span>
-                                <Input
-                                    type="number"
-                                    min={0}
+                                <NumericInput
                                     value={masterForm.data.opening_balance}
-                                    onChange={(e) => masterForm.setData('opening_balance', e.target.value)}
-                                    className="tabular-nums"
+                                    onValueChange={(val) => masterForm.setData('opening_balance', val > 0 ? String(val) : '')}
                                 />
                             </label>
                         )}
@@ -994,13 +967,9 @@ export default function FinanceIndex({ period, report }: Props) {
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Gaji pokok (Rp) *</span>
-                                    <Input
-                                        type="number"
-                                        min={0}
-                                        required
+                                    <NumericInput
                                         value={masterForm.data.base_salary}
-                                        onChange={(e) => masterForm.setData('base_salary', e.target.value)}
-                                        className="tabular-nums"
+                                        onValueChange={(val) => masterForm.setData('base_salary', String(val))}
                                     />
                                 </label>
                             </>
@@ -1013,23 +982,16 @@ export default function FinanceIndex({ period, report }: Props) {
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Sisa pokok awal (Rp) *</span>
-                                    <Input
-                                        type="number"
-                                        min={0}
-                                        required
+                                    <NumericInput
                                         value={masterForm.data.opening_balance}
-                                        onChange={(e) => masterForm.setData('opening_balance', e.target.value)}
-                                        className="tabular-nums"
+                                        onValueChange={(val) => masterForm.setData('opening_balance', String(val))}
                                     />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Cicilan rutin (Rp)</span>
-                                    <Input
-                                        type="number"
-                                        min={0}
+                                    <NumericInput
                                         value={masterForm.data.installment}
-                                        onChange={(e) => masterForm.setData('installment', e.target.value)}
-                                        className="tabular-nums"
+                                        onValueChange={(val) => masterForm.setData('installment', val > 0 ? String(val) : '')}
                                     />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
