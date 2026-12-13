@@ -4,13 +4,14 @@ import {
     Card,
     CardInset,
     Input,
+    NumericInput,
     SegmentedControl,
     Select,
     toast,
 } from '@/components/design-core';
 import BentoLayout from '@/layouts/bento-layout';
 import { Head, router, useForm } from '@inertiajs/react';
-import { ArrowRight, Plus, Trash } from '@phosphor-icons/react';
+import { ArrowRight, FileText, Plus, Trash } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 
 interface PaperRow {
@@ -161,7 +162,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
     const [isi, setIsi] = useState<Record<string, number>>({ panjang: 109, lebar: 79, gsm: 70, harga: 15500 });
     const [cover, setCover] = useState<Record<string, number>>({ panjang: 109, lebar: 79, gsm: 230, harga: 17200 });
     const [plats, setPlats] = useState<Array<Record<string, number | string>>>([
-        { oplah: 2000, plat: 4, set: 2, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+        { nama: '', oplah: 2000, plat: 4, set: 2, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
     ]);
     const [extra, setExtra] = useState<Array<{ nama: string; qty: number; harga: number }>>([]);
     const [saving, setSaving] = useState(false);
@@ -347,9 +348,19 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                                 {formatRp(q.unit_price)} / {q.unit}
                                             </td>
                                             <td className="p-3 text-right">
-                                                <div className="flex justify-end gap-1.5">
+                                                <div className="flex flex-wrap justify-end gap-1.5">
                                                     <Button size="sm" pill variant="tinted" onClick={() => openQuote(q)}>
                                                         Buka
+                                                    </Button>
+                                                    <a href={`/calculator/quotes/${q.id}/pdf`} target="_blank" rel="noreferrer">
+                                                        <Button size="sm" pill variant="tinted">
+                                                            <FileText size={13} />
+                                                            <span>PDF</span>
+                                                        </Button>
+                                                    </a>
+                                                    <Button size="sm" pill variant="secondary" onClick={() => router.post(`/calculator/quotes/${q.id}/to-invoice`)}>
+                                                        <span>Buat Invoice</span>
+                                                        <ArrowRight size={13} weight="bold" />
                                                     </Button>
                                                     <Button size="sm" pill variant="primary" onClick={() => router.post(`/calculator/quotes/${q.id}/to-spk`)}>
                                                         <span>Buat SPK</span>
@@ -430,34 +441,25 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                 {mode === 'lengkap' && (
                                     <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                         <span>Oplah *</span>
-                                        <Input
-                                            type="number"
-                                            min={1}
+                                        <NumericInput
                                             value={oplah}
-                                            onChange={(e) => setOplah(Number(e.target.value))}
-                                            className="tabular-nums"
+                                            onValueChange={(val) => setOplah(val)}
                                         />
                                     </label>
                                 )}
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Markup (%)</span>
-                                    <Input
-                                        type="number"
-                                        step="any"
+                                    <NumericInput
+                                        allowDecimal
                                         value={persen}
-                                        onChange={(e) => setPersen(Number(e.target.value))}
-                                        className="tabular-nums"
+                                        onValueChange={(val) => setPersen(val)}
                                     />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Diskon (Rp)</span>
-                                    <Input
-                                        type="number"
-                                        min={0}
-                                        step="any"
+                                    <NumericInput
                                         value={diskon}
-                                        onChange={(e) => setDiskon(Number(e.target.value))}
-                                        className="tabular-nums"
+                                        onValueChange={(val) => setDiskon(val)}
                                     />
                                 </label>
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
@@ -506,12 +508,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={fields[k] ?? 0}
-                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setFields({ ...fields, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -525,12 +525,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={isi[k] ?? 0}
-                                                    onChange={(e) => setIsi({ ...isi, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setIsi({ ...isi, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -566,12 +564,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={fields[k] ?? 0}
-                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setFields({ ...fields, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -585,12 +581,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={cover[k] ?? 0}
-                                                    onChange={(e) => setCover({ ...cover, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setCover({ ...cover, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -615,12 +609,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={fields[k] ?? 0}
-                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setFields({ ...fields, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -634,7 +626,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                             <>
                                 <Card className="p-5 sm:p-6">
                                     <div className="mb-3.5 flex items-center justify-between">
-                                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Komponen Plat &amp; Ongkos</h3>
+                                        <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">Model Plat &amp; Ongkos</h3>
                                         <Button
                                             size="sm"
                                             pill
@@ -642,30 +634,42 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             onClick={() =>
                                                 setPlats([
                                                     ...plats,
-                                                    { oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+                                                    { nama: '', oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
                                                 ])
                                             }
                                         >
                                             <Plus size={14} weight="bold" />
-                                            <span>Komponen</span>
+                                            <span>Model</span>
                                         </Button>
                                     </div>
                                     <div className="flex flex-col gap-3">
                                         {plats.map((p, i) => (
                                             <CardInset key={i} className="p-3.5">
-                                                <div className="mb-2.5 flex items-center justify-between">
-                                                    <span className="text-[12px] font-semibold text-ink">Komponen #{i + 1}</span>
+                                                <div className="mb-2.5 flex items-center justify-between gap-2">
+                                                    <span className="text-[12px] font-semibold text-ink">Model #{i + 1}</span>
                                                     {plats.length > 1 && (
                                                         <Button
                                                             size="icon"
                                                             variant="destructive"
-                                                            aria-label={`Hapus komponen ${i + 1}`}
+                                                            aria-label={`Hapus model ${i + 1}`}
                                                             onClick={() => setPlats(plats.filter((_, idx) => idx !== i))}
                                                         >
                                                             <Trash size={14} />
                                                         </Button>
                                                     )}
                                                 </div>
+                                                <label className="mb-2.5 flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                    <span>Nama model (opsional, tampil di invoice)</span>
+                                                    <Input
+                                                        value={String(p.nama ?? '')}
+                                                        onChange={(e) =>
+                                                            setPlats(
+                                                                plats.map((row, idx) => (idx === i ? { ...row, nama: e.target.value } : row)),
+                                                            )
+                                                        }
+                                                        placeholder="Contoh: Box Natal Merah"
+                                                    />
+                                                </label>
                                                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                                                     {[
                                                         ['oplah', 'Oplah'],
@@ -678,17 +682,15 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                                     ].map(([k, lbl]) => (
                                                         <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                             <span>{lbl}</span>
-                                                            <Input
-                                                                type="number"
+                                                            <NumericInput
                                                                 value={Number(p[k] ?? 0)}
-                                                                onChange={(e) =>
+                                                                onValueChange={(val) =>
                                                                     setPlats(
                                                                         plats.map((row, idx) =>
-                                                                            idx === i ? { ...row, [k]: Number(e.target.value) } : row,
+                                                                            idx === i ? { ...row, [k]: val } : row,
                                                                         ),
                                                                     )
                                                                 }
-                                                                className="tabular-nums"
                                                             />
                                                         </label>
                                                     ))}
@@ -722,12 +724,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         ].map(([k, lbl]) => (
                                             <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>{lbl}</span>
-                                                <Input
-                                                    type="number"
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={fields[k] ?? 0}
-                                                    onChange={(e) => setFields({ ...fields, [k]: Number(e.target.value) })}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setFields({ ...fields, [k]: val })}
                                                 />
                                             </label>
                                         ))}
@@ -770,28 +770,22 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             </label>
                                             <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>Qty</span>
-                                                <Input
-                                                    type="number"
-                                                    min={0}
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={item.qty}
-                                                    onChange={(e) =>
-                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, qty: Number(e.target.value) } : row)))
+                                                    onValueChange={(val) =>
+                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, qty: val } : row)))
                                                     }
-                                                    className="tabular-nums"
                                                 />
                                             </label>
                                             <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                 <span>Harga (Rp)</span>
-                                                <Input
-                                                    type="number"
-                                                    min={0}
-                                                    step="any"
+                                                <NumericInput
+                                                    allowDecimal
                                                     value={item.harga}
-                                                    onChange={(e) =>
-                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, harga: Number(e.target.value) } : row)))
+                                                    onValueChange={(val) =>
+                                                        setExtra(extra.map((row, idx) => (idx === i ? { ...row, harga: val } : row)))
                                                     }
-                                                    className="tabular-nums"
                                                 />
                                             </label>
                                             <Button
@@ -947,41 +941,33 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                 placeholder="Nama kertas (mis. HVS 70gr)"
                                 className="col-span-2"
                             />
-                            <Input
-                                type="number"
-                                step="any"
+                            <NumericInput
+                                allowDecimal
                                 required
                                 value={paperForm.data.length_cm}
-                                onChange={(e) => paperForm.setData('length_cm', e.target.value)}
+                                onValueChange={(val) => paperForm.setData('length_cm', val > 0 ? String(val) : '')}
                                 placeholder="P (cm)"
-                                className="tabular-nums"
                             />
-                            <Input
-                                type="number"
-                                step="any"
+                            <NumericInput
+                                allowDecimal
                                 required
                                 value={paperForm.data.width_cm}
-                                onChange={(e) => paperForm.setData('width_cm', e.target.value)}
+                                onValueChange={(val) => paperForm.setData('width_cm', val > 0 ? String(val) : '')}
                                 placeholder="L (cm)"
-                                className="tabular-nums"
                             />
-                            <Input
-                                type="number"
-                                step="any"
+                            <NumericInput
+                                allowDecimal
                                 required
                                 value={paperForm.data.gsm}
-                                onChange={(e) => paperForm.setData('gsm', e.target.value)}
+                                onValueChange={(val) => paperForm.setData('gsm', val > 0 ? String(val) : '')}
                                 placeholder="GSM"
-                                className="tabular-nums"
                             />
                             <div className="flex gap-2">
-                                <Input
-                                    type="number"
+                                <NumericInput
                                     required
                                     value={paperForm.data.price_per_kg}
-                                    onChange={(e) => paperForm.setData('price_per_kg', e.target.value)}
+                                    onValueChange={(val) => paperForm.setData('price_per_kg', val > 0 ? String(val) : '')}
                                     placeholder="Rp/kg"
-                                    className="tabular-nums"
                                 />
                                 <Button type="submit" size="icon" variant="primary" aria-label="Tambah kertas">
                                     <Plus size={16} weight="bold" />

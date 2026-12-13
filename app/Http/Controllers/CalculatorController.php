@@ -2,16 +2,21 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BusinessSetting;
+use App\Models\InvoiceItem;
 use App\Models\Order;
 use App\Models\Paper;
 use App\Models\Quote;
 use App\Models\RatePreset;
 use App\Services\OrderCalculationService;
 use App\Services\QuoteCalculatorService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -65,7 +70,8 @@ class CalculatorController extends Controller
             'cover' => ['nullable', 'array:panjang,lebar,gsm,harga'],
             'cover.*' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
             'plats' => ['nullable', 'array', 'list', 'max:100'],
-            'plats.*' => ['required', 'array:oplah,plat,set,harga,cetak,lipat,tarif,owner'],
+            'plats.*' => ['required', 'array:nama,oplah,plat,set,harga,cetak,lipat,tarif,owner'],
+            'plats.*.nama' => ['nullable', 'string', 'max:120'],
             'plats.*.oplah' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'plats.*.plat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
             'plats.*.set' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
@@ -155,6 +161,125 @@ class CalculatorController extends Controller
         return redirect()
             ->route('spk.edit', ['order' => $order->id])
             ->with('success', "SPK {$order->job_no} dibuat dari penawaran.");
+    }
+
+    public function convertToInvoice(Quote $quote): RedirectResponse
+    {
+        $payload = is_array($quote->payload_json) ? $quote->payload_json : [];
+        $result = is_array($quote->result_json) ? $quote->result_json : [];
+        $built = $this->calculator->buildCustomerInvoiceItems(
+            $payload,
+            $result,
+            $quote->job_name,
+            $quote->unit ?: 'buku',
+        );
+
+        $order = DB::transaction(function () use ($quote, $built) {
+            $today = Carbon::now('Asia/Jakarta');
+            $customer = $this->orders->upsertCustomer(
+                $quote->customer_name ?: 'Customer Penawaran',
+                $quote->phone,
+                null,
+            );
+
+            $subtotal = $built['subtotal'];
+            $discount = $built['discount'];
+            $total = max(0, $subtotal - $discount);
+            $materialCost = $built['material_cost'];
+
+            $order = Order::create([
+                'job_no' => $this->orders->nextJobNumber(),
+                'customer_id' => $customer->id,
+                'customer_name' => $customer->name,
+                'customer_phone' => $customer->phone,
+                'segment' => $quote->mode === 'lengkap' ? 'real' : 'broker',
+                'title' => $quote->job_name,
+                'order_type' => 'Lainnya',
+                'entry_date' => $today->toDateString(),
+                'deadline' => null,
+                'priority' => 'Biasa',
+                'production_status' => 'Baru',
+                'subtotal' => $subtotal,
+                'extra_cost' => 0,
+                'discount' => $discount,
+                'ppn_percent' => 0,
+                'total' => $total,
+                'paid' => 0,
+                'remaining' => $total,
+                'material_cost' => $materialCost,
+                'other_cost' => 0,
+                'margin' => $total - $materialCost,
+                'invoice_date' => $today->toDateString(),
+                'due_date' => null,
+                'quantity_count' => $quote->oplah,
+                'quantity_unit' => $quote->unit ?: 'buku',
+                'calculation_json' => $built['calculation_json'],
+            ]);
+
+            foreach ($built['items'] as $item) {
+                $order->invoiceItems()->create($item);
+            }
+
+            return $order;
+        });
+
+        return redirect()
+            ->route('invoices.edit', ['order' => $order->id])
+            ->with('success', "Invoice {$order->job_no} dibuat dari penawaran.");
+    }
+
+    public function quotePdf(Quote $quote): HttpResponse
+    {
+        $payload = is_array($quote->payload_json) ? $quote->payload_json : [];
+        $result = is_array($quote->result_json) ? $quote->result_json : [];
+        $built = $this->calculator->buildCustomerInvoiceItems(
+            $payload,
+            $result,
+            $quote->job_name,
+            $quote->unit ?: 'buku',
+        );
+
+        $info = BusinessSetting::query()->pluck('value', 'key')->all();
+        $createdAt = $quote->created_at ? $quote->created_at->copy()->timezone('Asia/Jakarta') : Carbon::now('Asia/Jakarta');
+        $total = max(0, $built['subtotal'] - $built['discount']);
+        $prefix = $quote->mode === 'ongkos' ? 'OC-' : 'PN-';
+
+        $previewOrder = new Order([
+            'job_no' => $prefix.$createdAt->format('Ymd').'-'.str_pad((string) $quote->id, 4, '0', STR_PAD_LEFT),
+            'customer_name' => $quote->customer_name ?: 'Customer',
+            'customer_phone' => $quote->phone ?? '',
+            'segment' => $quote->mode === 'lengkap' ? 'real' : 'broker',
+            'title' => $quote->job_name,
+            'subtotal' => $built['subtotal'],
+            'extra_cost' => 0,
+            'discount' => $built['discount'],
+            'ppn_percent' => 0,
+            'total' => $total,
+            'paid' => 0,
+            'remaining' => $total,
+            'invoice_date' => $createdAt->toDateString(),
+            'due_date' => null,
+            'quantity_count' => $quote->oplah,
+            'quantity_unit' => $quote->unit ?: 'buku',
+        ]);
+        $previewOrder->setRelation(
+            'invoiceItems',
+            collect($built['items'])->map(fn (array $item) => new InvoiceItem($item)),
+        );
+        $previewOrder->setRelation('customer', null);
+
+        $pdf = Pdf::loadView('pdf.invoice', [
+            'order' => $previewOrder,
+            'info' => $info,
+            'ppnRp' => 0,
+            'lipatBatas' => OrderCalculationService::LIPAT_BATAS,
+            'logoPath' => public_path('images/reda-logo.jpg'),
+            'signaturePath' => public_path('images/invoice-signature.png'),
+        ])->setPaper('a4', 'portrait');
+
+        $filename = 'INVOICE_'.Str::slug($previewOrder->customer_name).'_'.Str::slug($previewOrder->job_no).'.pdf';
+
+        return $pdf->stream($filename);
     }
 
     public function storePreset(Request $request): RedirectResponse

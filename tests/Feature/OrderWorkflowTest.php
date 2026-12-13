@@ -278,4 +278,186 @@ class OrderWorkflowTest extends TestCase
             $this->assertSame(3300, (int) $order->fresh()->total);
         }
     }
+
+    public function test_can_create_broker_invoice_without_spk_with_dp_and_spk_pdf_guard(): void
+    {
+        $account = FinanceAccount::firstOrFail();
+        $today = now('Asia/Jakarta')->toDateString();
+        $due = now('Asia/Jakarta')->addDays(14)->toDateString();
+
+        $response = $this->post('/invoices', [
+            'segment' => 'broker',
+            'customer_name' => 'UDIN',
+            'customer_phone' => '081299990000',
+            'title' => 'BOX NATAL',
+            'invoice_date' => $today,
+            'due_date' => $due,
+            'items' => [
+                [
+                    'item_type' => 'Cetak',
+                    'description' => 'Box Natal 1000 pcs',
+                    'qty' => 4,
+                    'unit' => 'plat',
+                    'unit_price' => 410000,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                ],
+            ],
+            'dp_amount' => 500000,
+            'payment_account_id' => $account->id,
+            'payment_date' => $today,
+            'payment_request_id' => 'direct-inv-dp-1',
+        ]);
+
+        $order = Order::query()->where('customer_name', 'UDIN')->firstOrFail();
+        $response->assertRedirect("/invoices/{$order->id}");
+
+        $this->assertSame('INV-RPE/120', $order->job_no);
+        $this->assertSame('Baru', $order->production_status);
+        $this->assertSame(0, $order->details()->count());
+        $this->assertSame(1640000, (int) $order->total);
+        $this->assertSame(500000, (int) $order->paid);
+        $this->assertSame(1140000, (int) $order->remaining);
+        $this->assertDatabaseHas('customers', ['name' => 'UDIN', 'phone' => '081299990000']);
+
+        $this->get("/jobs/{$order->id}/pdf/invoice")->assertOk();
+        $this->get("/jobs/{$order->id}/pdf/spk")->assertUnprocessable();
+
+        $this->get('/jobs?segment=broker')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('jobs/index')
+                ->where('orders.0.job_no', 'INV-RPE/120')
+                ->where('orders.0.has_spk', false)
+                ->where('orders.0.has_invoice', true));
+
+        // Can still add SPK details later
+        $this->put("/spk/{$order->id}", [
+            'segment' => 'broker',
+            'customer_name' => 'UDIN',
+            'customer_phone' => '081299990000',
+            'title' => 'BOX NATAL',
+            'order_type' => 'Kemasan',
+            'priority' => 'Biasa',
+            'details' => [
+                ['print_type' => 'Kemasan', 'title' => 'Box Natal', 'paper_type' => 'Ivory 300', 'quantity' => 1000],
+            ],
+        ])->assertRedirect("/spk/{$order->id}");
+
+        $this->get("/jobs/{$order->id}/pdf/spk")->assertOk();
+    }
+
+    public function test_can_create_real_segment_invoice_without_spk(): void
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+
+        $response = $this->post('/invoices', [
+            'segment' => 'real',
+            'customer_name' => 'PT Mandiri Cetak',
+            'title' => 'Kalender Meja 2027',
+            'invoice_date' => $today,
+            'due_date' => null,
+            'quantity_count' => 200,
+            'quantity_unit' => 'pcs',
+            'calculation' => [
+                'rows' => [
+                    ['nama' => 'Kertas Art Carton', 'satuan' => 'rim', 'qty' => 2, 'harga' => 400000],
+                    ['nama' => 'Spiral', 'satuan' => 'pcs', 'qty' => 200, 'harga' => 1000],
+                ],
+                'mode' => 'persen',
+                'nilai' => 25,
+            ],
+        ]);
+
+        $order = Order::query()->where('customer_name', 'PT Mandiri Cetak')->firstOrFail();
+        $response->assertRedirect("/invoices/{$order->id}");
+
+        $this->assertSame('real', $order->segment);
+        $this->assertNull($order->due_date);
+        $this->assertSame(0, $order->details()->count());
+        // Biaya = 1.000.000, profit 25% = 250.000, total = 1.250.000
+        $this->assertSame(1250000, (int) $order->total);
+        $this->assertSame(1000000, (int) $order->material_cost);
+        $this->assertSame(250000, (int) $order->margin);
+    }
+
+    public function test_modular_invoice_supports_model_druk_manual_unit_and_discount(): void
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+
+        $response = $this->post('/invoices', [
+            'segment' => 'broker',
+            'customer_name' => 'UDIN',
+            'title' => 'CETAK BOX NATAL',
+            'invoice_date' => $today,
+            'due_date' => null,
+            'quantity_count' => 15000,
+            'quantity_unit' => 'lembar',
+            'discount' => 40000,
+            'items' => [
+                [
+                    'item_type' => 'Model',
+                    'description' => 'Model 1 — Box Natal Merah',
+                    'qty' => 4,
+                    'unit' => 'plat',
+                    'unit_price' => 0,
+                    'folds' => 1,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                ],
+                [
+                    'item_type' => 'Model',
+                    'description' => 'Model 2 — Box Natal Kuning',
+                    'qty' => 3,
+                    'unit' => 'plat',
+                    'unit_price' => 0,
+                    'folds' => 1,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                ],
+                [
+                    'item_type' => 'Ongkos Cetak',
+                    'description' => 'Ongkos cetak 1',
+                    'qty' => 4,
+                    'unit' => 'plat',
+                    'unit_price' => 75000,
+                    'folds' => 1,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                ],
+                [
+                    'item_type' => 'Druk',
+                    'description' => 'Druk 1',
+                    'qty' => 9000,
+                    'unit' => 'buku',
+                    'unit_price' => 20,
+                    'folds' => 4,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                ],
+            ],
+        ]);
+
+        $order = Order::query()->where('title', 'CETAK BOX NATAL')->firstOrFail();
+        $response->assertRedirect("/invoices/{$order->id}");
+
+        $this->assertSame(15000, (int) $order->quantity_count);
+        $this->assertSame('lembar', $order->quantity_unit);
+        // Subtotal = 0 + 0 + 300.000 + (9.000 * 4 * 20 = 720.000) = 1.020.000; discount 40.000 => total 980.000
+        $this->assertSame(1020000, (int) $order->subtotal);
+        $this->assertSame(40000, (int) $order->discount);
+        $this->assertSame(980000, (int) $order->total);
+
+        $items = $order->invoiceItems()->orderBy('line_no')->get();
+        $this->assertSame('buku', $items[3]->unit);
+        $this->assertSame(720000, (int) $items[3]->subtotal);
+        $this->assertSame('9.000 × 4 plat × Rp 20', $items[3]->formula_text);
+
+        $this->get("/jobs/{$order->id}/pdf/invoice")->assertOk();
+    }
 }

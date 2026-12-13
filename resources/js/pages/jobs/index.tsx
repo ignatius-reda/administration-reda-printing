@@ -9,6 +9,7 @@ import {
     DialogFooter,
     DialogTitle,
     Input,
+    NumericInput,
     SegmentedControl,
     Select,
     toast,
@@ -34,6 +35,7 @@ interface JobRow {
     paid: number;
     remaining: number;
     margin: number;
+    has_spk: boolean;
     has_invoice: boolean;
     is_late: boolean;
 }
@@ -186,12 +188,20 @@ export default function JobsIndex({ segment, filter, search, todayIso, orders, s
                         Cari pesanan, ubah status produksi, catat pembayaran, atau cetak PDF.
                     </p>
                 </div>
-                <Link href={`/spk?segment=${segment}`}>
-                    <Button variant="primary" pill>
-                        <Plus size={15} weight="bold" />
-                        <span>SPK Baru</span>
-                    </Button>
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Link href={`/invoices?segment=${segment}&new=1`}>
+                        <Button variant="secondary" pill>
+                            <Plus size={15} weight="bold" />
+                            <span>Invoice Baru</span>
+                        </Button>
+                    </Link>
+                    <Link href={`/spk?segment=${segment}`}>
+                        <Button variant="primary" pill>
+                            <Plus size={15} weight="bold" />
+                            <span>SPK Baru</span>
+                        </Button>
+                    </Link>
+                </div>
             </div>
 
             {/* Filter & Search Bar */}
@@ -339,12 +349,14 @@ export default function JobsIndex({ segment, filter, search, todayIso, orders, s
                                         </Button>
                                     </Link>
 
-                                    <a href={`/jobs/${order.id}/pdf/spk`} target="_blank" rel="noreferrer">
-                                        <Button size="sm" pill variant="tinted">
-                                            <FileText size={14} />
-                                            <span>PDF SPK</span>
-                                        </Button>
-                                    </a>
+                                    {order.has_spk && (
+                                        <a href={`/jobs/${order.id}/pdf/spk`} target="_blank" rel="noreferrer">
+                                            <Button size="sm" pill variant="tinted">
+                                                <FileText size={14} />
+                                                <span>PDF SPK</span>
+                                            </Button>
+                                        </a>
+                                    )}
 
                                     {order.has_invoice && (
                                         <a href={`/jobs/${order.id}/pdf/invoice`} target="_blank" rel="noreferrer">
@@ -414,11 +426,9 @@ export default function JobsIndex({ segment, filter, search, todayIso, orders, s
                                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                             <label className="flex flex-col gap-1">
                                                 <span className="text-[12px] font-medium text-ink-secondary">Nominal (Rp)</span>
-                                                <Input
-                                                    type="number"
+                                                <NumericInput
                                                     value={payAmount}
-                                                    onChange={(e) => setPayAmount(e.target.value)}
-                                                    className="tabular-nums"
+                                                    onValueChange={(val) => setPayAmount(val > 0 ? String(val) : '')}
                                                 />
                                             </label>
                                             <label className="flex flex-col gap-1">

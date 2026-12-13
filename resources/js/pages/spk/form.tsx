@@ -1,7 +1,8 @@
-import { Button, Card, CardInset, Input, Select, toast } from '@/components/design-core';
+import { Button, Card, CardInset, Input, NumericInput, Select, toast } from '@/components/design-core';
 import BentoLayout, { type Segment } from '@/layouts/bento-layout';
 import { Head, router, useForm } from '@inertiajs/react';
 import { FileText, Plus, Trash } from '@phosphor-icons/react';
+import { useRef } from 'react';
 
 type DetailRow = {
     print_type: string;
@@ -79,13 +80,38 @@ export default function SpkForm({ segment, order, jobOptions, customers, lists }
         details: order?.details?.length ? order.details : [emptyRow(jenisList[0] ?? 'Buku')],
     });
 
+    const phoneAutoFilledRef = useRef(false);
+    const addressAutoFilledRef = useRef(false);
+
     function handleCustomerChange(name: string) {
-        form.setData('customer_name', name);
         const match = customers.find((c) => c.name.toLowerCase() === name.trim().toLowerCase());
         if (match) {
-            if (match.phone) form.setData('customer_phone', match.phone);
-            if (match.address) form.setData('customer_address', match.address);
+            phoneAutoFilledRef.current = true;
+            addressAutoFilledRef.current = true;
+            form.setData((prev) => ({
+                ...prev,
+                customer_name: name,
+                customer_phone: match.phone ?? '',
+                customer_address: match.address ?? '',
+            }));
+            return;
         }
+
+        if (phoneAutoFilledRef.current || addressAutoFilledRef.current) {
+            const clearPhone = phoneAutoFilledRef.current;
+            const clearAddress = addressAutoFilledRef.current;
+            phoneAutoFilledRef.current = false;
+            addressAutoFilledRef.current = false;
+            form.setData((prev) => ({
+                ...prev,
+                customer_name: name,
+                customer_phone: clearPhone ? '' : prev.customer_phone,
+                customer_address: clearAddress ? '' : prev.customer_address,
+            }));
+            return;
+        }
+
+        form.setData('customer_name', name);
     }
 
     function updateRow(index: number, patch: Partial<DetailRow>) {
@@ -208,7 +234,10 @@ export default function SpkForm({ segment, order, jobOptions, customers, lists }
                                 id="s_kontak"
                                 type="tel"
                                 value={form.data.customer_phone}
-                                onChange={(e) => form.setData('customer_phone', e.target.value)}
+                                onChange={(e) => {
+                                    phoneAutoFilledRef.current = false;
+                                    form.setData('customer_phone', e.target.value);
+                                }}
                                 placeholder="0812xxxxxxx"
                             />
                         </label>
@@ -218,7 +247,10 @@ export default function SpkForm({ segment, order, jobOptions, customers, lists }
                             <Input
                                 id="s_alamat"
                                 value={form.data.customer_address}
-                                onChange={(e) => form.setData('customer_address', e.target.value)}
+                                onChange={(e) => {
+                                    addressAutoFilledRef.current = false;
+                                    form.setData('customer_address', e.target.value);
+                                }}
                                 placeholder="Contoh: Jl. Raya Bogor No. 10, Jakarta"
                             />
                         </label>
@@ -366,20 +398,18 @@ export default function SpkForm({ segment, order, jobOptions, customers, lists }
                                                 <div className="grid grid-cols-2 gap-2">
                                                     <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                         <span>P (m)</span>
-                                                        <Input
-                                                            type="number"
-                                                            step="any"
+                                                        <NumericInput
+                                                            allowDecimal
                                                             value={row.length_m}
-                                                            onChange={(e) => updateRow(idx, { length_m: e.target.value })}
+                                                            onValueChange={(val) => updateRow(idx, { length_m: val > 0 ? String(val) : '' })}
                                                         />
                                                     </label>
                                                     <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                         <span>L (m)</span>
-                                                        <Input
-                                                            type="number"
-                                                            step="any"
+                                                        <NumericInput
+                                                            allowDecimal
                                                             value={row.width_m}
-                                                            onChange={(e) => updateRow(idx, { width_m: e.target.value })}
+                                                            onValueChange={(val) => updateRow(idx, { width_m: val > 0 ? String(val) : '' })}
                                                         />
                                                     </label>
                                                 </div>
@@ -408,12 +438,9 @@ export default function SpkForm({ segment, order, jobOptions, customers, lists }
 
                                         <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                             <span>Jumlah (lembar / pcs)</span>
-                                            <Input
-                                                type="number"
-                                                min={0}
+                                            <NumericInput
                                                 value={row.quantity}
-                                                onChange={(e) => updateRow(idx, { quantity: e.target.value })}
-                                                className="tabular-nums"
+                                                onValueChange={(val) => updateRow(idx, { quantity: val > 0 ? String(val) : '' })}
                                             />
                                         </label>
 

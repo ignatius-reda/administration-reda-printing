@@ -85,8 +85,31 @@
     }
 
     .footer {
-        margin-top: 22pt;
+        margin-top: 14pt;
         page-break-inside: avoid;
+    }
+
+    .sig-grid {
+        margin-top: 16pt;
+        page-break-inside: avoid;
+    }
+
+    .sig-col {
+        width: 50%;
+        text-align: center;
+        vertical-align: bottom;
+        padding: 0 18pt;
+    }
+
+    .sig-line {
+        border-top: 0.75pt solid #111;
+        margin-top: 4pt;
+        padding-top: 3pt;
+    }
+
+    .formula {
+        font-size: 7.5pt;
+        color: #555;
     }
 
     .stamp {
@@ -167,9 +190,19 @@
                         <td>{{ $order->title }}</td>
                     </tr>
                     @if($order->quantity_count)<tr>
-                        <td class="b">Jumlah cetak</td>
+                        <td class="b">Oplah</td>
                         <td>:</td>
-                        <td>{{ number_format($order->quantity_count, 0, ',', '.') }} {{ $order->quantity_unit }}</td>
+                        <td>{{ number_format($order->quantity_count, 0, ',', '.') }}{{ $order->quantity_unit ? ' '.$order->quantity_unit : '' }}</td>
+                    </tr>@endif
+                    @php
+                        $modelItems = $order->invoiceItems->where('item_type', 'Model');
+                        $modelCount = $modelItems->count();
+                        $totalModelPlates = (int) round($modelItems->sum('qty'));
+                    @endphp
+                    @if($modelCount > 0)<tr>
+                        <td class="b">Komponen plat</td>
+                        <td>:</td>
+                        <td>{{ $modelCount }} model &middot; {{ number_format($totalModelPlates, 0, ',', '.') }} plat</td>
                     </tr>@endif
                 </table>
             </td>
@@ -218,9 +251,9 @@
             <tr>
                 <td class="c">{{ $no++ }}</td>
                 <td>
-                    {{ $it->description }}
-                    @if($it->calc_mode !== 'unit' && $it->formula_text)
-                    <br><span class="small">{{ $it->formula_text }}</span>
+                    <span class="b">{{ $it->description }}</span>
+                    @if(!empty($it->formula_text))
+                    <br><span class="formula">{{ $it->formula_text }}</span>
                     @endif
                 </td>
                 <td class="r">{{ number_format($it->qty, 0, ',', '.') }}{{ $it->unit ? ' '.$it->unit : '' }}</td>
@@ -266,20 +299,34 @@
         </tr>
     </table>
 
-    <table class="footer">
+    <div class="footer">
+        @if($order->remaining <= 0 && $order->total > 0)
+            <div class="stamp">LUNAS</div>
+        @endif
+        @if(!empty($info['Rekening']))
+            <div class="b">Transfer ke: {{ $info['Rekening'] }}</div>
+        @endif
+        @if(!empty($info['Syarat_Bayar']))<p class="small">{{ $info['Syarat_Bayar'] }}</p>@endif
+        @if(!empty($info['Toleransi']))<p class="small">{{ $info['Toleransi'] }}</p>@endif
+    </div>
+
+    <table class="sig-grid">
         <tr>
-            <td style="vertical-align: top; padding-right: 16pt;">
-                @if($order->remaining <= 0 && $order->total > 0)
-                    <div class="stamp">LUNAS</div>
-                    @endif
-                    <div class="b">Transfer ke: {{ $info['Rekening'] ?? '' }}</div>
-                    @if(!empty($info['Syarat_Bayar']))<p class="small">{{ $info['Syarat_Bayar'] }}</p>@endif
-                    @if(!empty($info['Toleransi']))<p class="small">{{ $info['Toleransi'] }}</p>@endif
-            </td>
-            <td style="width: 170pt; text-align: right; vertical-align: top;">
+            <td class="sig-col">
                 <div>Hormat kami,</div>
-                <div style="height: 44pt;"></div>
-                <div class="b">({{ $info['Penandatangan'] ?? ($info['Nama_Usaha'] ?? 'Reda Printing') }})</div>
+                @if(!empty($signaturePath) && is_file($signaturePath))
+                    <div style="margin: 4pt 0 2pt 0;">
+                        <img src="{{ $signaturePath }}" alt="Tanda tangan" style="width: 96pt; height: auto;">
+                    </div>
+                @else
+                    <div style="height: 44pt;"></div>
+                @endif
+                <div class="sig-line b">{{ $info['Penandatangan'] ?? ($info['Nama_Usaha'] ?? 'Reda Printing') }}</div>
+            </td>
+            <td class="sig-col">
+                <div>Diterima oleh,</div>
+                <div style="height: 48pt;"></div>
+                <div class="sig-line b">{{ $order->customer_name }}</div>
             </td>
         </tr>
     </table>
