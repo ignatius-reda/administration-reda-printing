@@ -79,6 +79,46 @@ class CalculatorWorkflowTest extends TestCase
         $this->assertSame('broker', $order->segment);
     }
 
+    public function test_quote_uses_a_separate_divisor_for_inner_plates_only(): void
+    {
+        $payload = [
+            'mode' => 'lengkap',
+            'nama' => 'Buku 100 halaman',
+            'satuan' => 'buku',
+            'oplah' => 500,
+            'fields' => [
+                'halaman' => 100,
+                'perLembar' => 16,
+                'bahan' => 550,
+                'up' => 2,
+                'plat' => 2,
+                'hargaPlat' => 37000,
+                'cetak' => 60000,
+                'druk' => 20,
+                'pengurang' => 100,
+            ],
+            'isi' => ['panjang' => 109, 'lebar' => 79, 'gsm' => 70, 'harga' => 15500],
+        ];
+
+        $this->post('/calculator/quotes', $payload)->assertSessionHasNoErrors();
+        $quote = Quote::query()->firstOrFail();
+        $legacyLines = collect($quote->result_json['lines'])->keyBy('name');
+        $this->assertEquals(462500, $legacyLines->get('Plat isi')['total']);
+
+        $payload['fields']['perLembarPlat'] = 8;
+        $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
+        $quote->refresh();
+        $updatedLines = collect($quote->result_json['lines'])->keyBy('name');
+        $this->assertSame(8, $quote->payload_json['fields']['perLembarPlat']);
+        $this->assertEquals(25, $updatedLines->get('Plat isi')['qty']);
+        $this->assertEquals(925000, $updatedLines->get('Plat isi')['total']);
+        $this->assertSame($legacyLines->except('Plat isi')->all(), $updatedLines->except('Plat isi')->all());
+
+        $payload['fields']['perLembarPlat'] = 0;
+        $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
+        $this->assertSame($legacyLines->values()->all(), $quote->refresh()->result_json['lines']);
+    }
+
     public function test_can_convert_ongkos_quote_to_clean_itemized_invoice_and_pdf_without_margin_leak(): void
     {
         // Exact scenario from reference PDF: UDIN - CETAK BOX NATAL (1.640.000)
