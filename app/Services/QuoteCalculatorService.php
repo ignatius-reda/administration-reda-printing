@@ -7,8 +7,6 @@ use Illuminate\Validation\ValidationException;
 class QuoteCalculatorService
 {
     /**
-     * Exact parity with Penawaran.js hitungPenawaran_().
-     *
      * @return array{lines: array<int, array{name: string, qty: float, rate: float, total: float}>, qty: float, biaya: float, gain: float, total: float, unit: float}
      */
     public function calculate(array $d): array
@@ -45,6 +43,7 @@ class QuoteCalculatorService
         if ($mode === 'lengkap') {
             $perLembar = $v('perLembar') ?: 1;
             $sheets = $v('halaman') / $perLembar;
+            $plateSheets = $v('halaman') / ($v('perLembarPlat') ?: $perLembar);
             $bahan = $v('bahan');
             $up = $v('up') ?: 1;
             $perCover = $v('perCover') ?: 1;
@@ -52,7 +51,7 @@ class QuoteCalculatorService
             $paper('Kertas isi', $sheets * $bahan / $up, is_array($d['isi'] ?? null) ? $d['isi'] : []);
             $paper('Kertas cover', $v('cover') / $perCover, is_array($d['cover'] ?? null) ? $d['cover'] : []);
 
-            $pos('Plat isi', $v('plat') * $sheets, $v('hargaPlat'));
+            $pos('Plat isi', $v('plat') * $plateSheets, $v('hargaPlat'));
             $pos('Cetak isi', $v('plat') * $sheets, $v('cetak'));
             $pos('Druk isi', $v('plat') * $sheets * max(0, $bahan - $v('pengurang')), $v('druk'));
             $pos('Plat cover', $v('platCover'), $v('hargaPlatCover'));

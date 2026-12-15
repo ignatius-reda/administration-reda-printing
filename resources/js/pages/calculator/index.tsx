@@ -87,11 +87,13 @@ function calcClient(d: {
     let qty = Number(d.oplah || 0);
 
     if (d.mode === 'lengkap') {
-        const sheets = v('halaman') / (v('perLembar') || 1);
+        const perLembar = v('perLembar') || 1;
+        const sheets = v('halaman') / perLembar;
+        const plateSheets = v('halaman') / (v('perLembarPlat') || perLembar);
         const bahan = v('bahan');
         paper('Kertas isi', (sheets * bahan) / (v('up') || 1), d.isi || {});
         paper('Kertas cover', v('cover') / (v('perCover') || 1), d.cover || {});
-        pos('Plat isi', v('plat') * sheets, v('hargaPlat'));
+        pos('Plat isi', v('plat') * plateSheets, v('hargaPlat'));
         pos('Cetak isi', v('plat') * sheets, v('cetak'));
         pos('Druk isi', v('plat') * sheets * Math.max(0, bahan - v('pengurang')), v('druk'));
         pos('Plat cover', v('platCover'), v('hargaPlatCover'));
@@ -181,7 +183,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
         setMode(nextMode);
         const def = presets.find((p) => p.is_default && p.mode === nextMode);
         if (def?.config_json) {
-            setFields((prev) => ({ ...prev, ...(def.config_json.fields ?? {}) }));
+            setFields((prev) => ({ ...prev, perLembarPlat: 0, ...(def.config_json.fields ?? {}) }));
             if (def.config_json.persen !== undefined) setPersen(def.config_json.persen);
             if (def.config_json.bulat !== undefined) setBulat(def.config_json.bulat);
         }
@@ -248,7 +250,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
     function applyPreset(presetId: string) {
         const p = presets.find((x) => String(x.id) === presetId);
         if (!p?.config_json) return;
-        setFields((prev) => ({ ...prev, ...(p.config_json.fields ?? {}) }));
+        setFields((prev) => ({ ...prev, perLembarPlat: 0, ...(p.config_json.fields ?? {}) }));
         if (p.config_json.persen !== undefined) setPersen(p.config_json.persen);
         if (p.config_json.bulat !== undefined) setBulat(p.config_json.bulat);
         toast.success(`Preset "${p.name}" diterapkan.`);
@@ -500,6 +502,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             ['halaman', 'Halaman isi'],
                                             ['perLembar', 'Hal / lembar'],
                                             ['up', 'Up / plano'],
+                                            ['perLembarPlat', 'Hal / lembar (Plat)'],
                                             ['plat', 'Jumlah plat'],
                                             ['hargaPlat', 'Harga / plat'],
                                             ['cetak', 'Ongkos cetak'],
@@ -510,6 +513,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                                 <span>{lbl}</span>
                                                 <NumericInput
                                                     allowDecimal
+                                                    placeholder={k === 'perLembarPlat' ? 'Ikuti Hal / lembar' : undefined}
                                                     value={fields[k] ?? 0}
                                                     onValueChange={(val) => setFields({ ...fields, [k]: val })}
                                                 />
