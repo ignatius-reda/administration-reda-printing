@@ -6,9 +6,18 @@ use Illuminate\Validation\ValidationException;
 
 class QuoteCalculatorService
 {
-    /**
-     * @return array{lines: array<int, array{name: string, qty: float, rate: float, total: float}>, qty: float, biaya: float, gain: float, total: float, unit: float}
-     */
+    private function platesPerSet(array $component, float $manual): float
+    {
+        if (preg_match('/^([0-9]+)\s*\/\s*([0-9]+)$/D', trim($component['unit_plat'] ?? ''), $parts)) {
+            $resolved = (float) $parts[1] + (float) $parts[2];
+            if ($resolved > 0 && $resolved <= 1e9) {
+                return $resolved;
+            }
+        }
+
+        return $manual;
+    }
+
     public function calculate(array $d): array
     {
         $lines = [];
@@ -36,6 +45,8 @@ class QuoteCalculatorService
         };
 
         $mode = (string) ($d['mode'] ?? 'lengkap');
+        $perComponent = $mode === 'ongkos' && ! empty($d['ongkos_per_component']);
+        $components = [];
         $qty = $num($d, 'oplah');
         $f = is_array($d['fields'] ?? null) ? $d['fields'] : [];
         $v = fn (string $k): float => $num($f, $k);
@@ -45,20 +56,24 @@ class QuoteCalculatorService
             $sheets = $v('halaman') / $perLembar;
             $plateSheets = $v('halaman') / ($v('perLembarPlat') ?: $perLembar);
             $bahan = $v('bahan');
+            $totalBahanKertas = $sheets * $bahan;
             $up = $v('up') ?: 1;
             $perCover = $v('perCover') ?: 1;
 
-            $paper('Kertas isi', $sheets * $bahan / $up, is_array($d['isi'] ?? null) ? $d['isi'] : []);
+            $innerPaper = is_array($d['isi'] ?? null) ? $d['isi'] : [];
+            $rim = $totalBahanKertas / $up / 500;
+            $rimPrice = $num($innerPaper, 'panjang') * $num($innerPaper, 'lebar') * $num($innerPaper, 'gsm') * ($num($innerPaper, 'harga') / 20_000);
+            $pos('Kertas isi (rim)', $rim, $rimPrice);
             $paper('Kertas cover', $v('cover') / $perCover, is_array($d['cover'] ?? null) ? $d['cover'] : []);
 
             $pos('Plat isi', $v('plat') * $plateSheets, $v('hargaPlat'));
             $pos('Cetak isi', $v('plat') * $sheets, $v('cetak'));
-            $pos('Druk isi', $v('plat') * $sheets * max(0, $bahan - $v('pengurang')), $v('druk'));
+            $pos('Druk isi', $v('plat') * max(0, $totalBahanKertas - $sheets * $v('pengurang')), $v('druk'));
             $pos('Plat cover', $v('platCover'), $v('hargaPlatCover'));
             $pos('Cetak cover', $v('platCover'), $v('cetakCover'));
             $pos('Druk cover', $v('platCover') * max(0, $v('cover') - $v('pengurang')), $v('drukCover'));
 
-            $lipat = max(0, $bahan * $sheets - 3000) * $v('faktor') * $v('tarifLipat') + $v('tetap');
+            $lipat = max(0, $totalBahanKertas - 3000) * $v('faktor') * $v('tarifLipat') + $v('tetap');
             $pos('Lipat', 1, $lipat);
             $pos('Komplit', 1, $lipat / 2);
             $pos('Bending', $v('tinggi') * $v('tebal') * $bahan, $v('bending'));
@@ -67,24 +82,44 @@ class QuoteCalculatorService
         } elseif ($mode === 'ongkos') {
             $qty = 0;
             $folded = false;
+            $remainingFoldThreshold = 3000;
             foreach (($d['plats'] ?? []) as $i => $p) {
                 $pArr = is_array($p) ? $p : [];
                 $q = $num($pArr, 'oplah');
-                $plates = $num($pArr, 'plat') * $num($pArr, 'set');
+                $perSet = $num($pArr, 'plat');
+                $plates = ($perComponent ? $this->platesPerSet($pArr, $perSet) : $perSet) * $num($pArr, 'set');
                 $suffix = ' '.($i + 1);
+                $firstLine = count($lines);
                 $qty += $q;
                 $pos('Plat'.$suffix, $plates, ($pArr['owner'] ?? 'reda') === 'customer' ? 0 : $num($pArr, 'harga'));
                 $pos('Cetak'.$suffix, $plates, $num($pArr, 'cetak'));
-                $pos('Druk'.$suffix, $plates * max(0, $q - 1000), $v('druk'));
-                if ($num($pArr, 'lipat') > 0) {
-                    $folded = true;
-                    $pos('Lipat'.$suffix, max(0, $q - 3000) * $num($pArr, 'lipat'), $num($pArr, 'tarif'));
+                $pos('Druk'.$suffix, $plates * max(0, $q - 1000), $perComponent ? $num($pArr, 'druk') : $v('druk'));
+                $foldQty = max(0, $q - $remainingFoldThreshold);
+                $remainingFoldThreshold = max(0, $remainingFoldThreshold - $q);
+                $foldFactor = $num($pArr, 'lipat');
+                if ($foldFactor > 0) {
+                    $folded = $folded || $q > 0;
+                    $pos('Lipat'.$suffix, $foldQty * $foldFactor, $num($pArr, 'tarif'));
+                }
+                if ($perComponent) {
+                    $pos('Potong'.$suffix, $num($pArr, 'berat'), $num($pArr, 'potong'));
+                    $components[] = [
+                        'plates' => $plates,
+                        'subtotal' => array_sum(array_column(array_slice($lines, $firstLine), 'total')),
+                        'persen' => $num($pArr, 'persen'),
+                        'diskon' => $num($pArr, 'diskon'),
+                    ];
                 }
             }
             if ($folded) {
                 $pos('Biaya tetap lipat', 1, 150000);
+                if ($perComponent) {
+                    $components[0]['subtotal'] += 150000;
+                }
             }
-            $pos('Potong (kg)', $v('berat'), $v('potong'));
+            if (! $perComponent) {
+                $pos('Potong (kg)', $v('berat'), $v('potong'));
+            }
         } else {
             throw ValidationException::withMessages(['mode' => 'Pilih jenis penawaran.']);
         }
@@ -97,8 +132,16 @@ class QuoteCalculatorService
         }
 
         $biaya = array_reduce($lines, fn (float $acc, array $line) => $acc + $line['total'], 0.0);
-        $gain = $biaya * $num($d, 'persen') / 100;
-        $total = $biaya + $gain - $num($d, 'diskon');
+        foreach ($components as &$component) {
+            $component['gain'] = $component['subtotal'] * $component['persen'] / 100;
+            $component['total'] = $component['subtotal'] + $component['gain'];
+            $component['net'] = $component['total'] - $component['diskon'];
+        }
+        unset($component);
+
+        $gain = $perComponent ? array_sum(array_column($components, 'gain')) : $biaya * $num($d, 'persen') / 100;
+        $discount = $perComponent ? array_sum(array_column($components, 'diskon')) : $num($d, 'diskon');
+        $total = $biaya + $gain - $discount;
         $step = $num($d, 'bulat');
 
         if (! is_finite($total) || $total < 0 || $total > 1e12) {
@@ -117,6 +160,7 @@ class QuoteCalculatorService
             'gain' => $gain,
             'total' => $total,
             'unit' => $unit,
+            ...($perComponent ? ['components' => $components, 'discount' => $discount] : []),
         ];
     }
 
@@ -187,7 +231,14 @@ class QuoteCalculatorService
         $fmt = fn (float $n): string => number_format($n, 0, ',', '.');
 
         $items = [];
-        $folded = false;
+        $components = $result['components'] ?? null;
+        $componentRates = [];
+        $lineSubtotal = fn (float $value) => $components === null ? (int) round($value) : $value;
+        $extraLines = collect($payload['extra'] ?? [])->filter(fn ($extra) => is_array($extra)
+            && (float) ($extra['qty'] ?? 0) > 0
+            && (float) ($extra['harga'] ?? 0) > 0)->count();
+        // Extras can use the same names as built-in lines and are appended after them.
+        $quoteLines = collect($result['lines'] ?? [])->slice(0, $extraLines > 0 ? -$extraLines : null)->keyBy('name');
 
         foreach (($payload['plats'] ?? []) as $i => $p) {
             $pArr = is_array($p) ? $p : [];
@@ -195,12 +246,11 @@ class QuoteCalculatorService
             $compName = trim((string) ($pArr['nama'] ?? ''));
             $suffix = $compName !== '' ? " {$num} — {$compName}" : " {$num}";
             $oplah = (float) ($pArr['oplah'] ?? 0);
-            $plates = (float) ($pArr['plat'] ?? 0) * (float) ($pArr['set'] ?? 0);
+            $plates = $components[$i]['plates'] ?? (float) ($pArr['plat'] ?? 0) * (float) ($pArr['set'] ?? 0);
             $owner = (string) ($pArr['owner'] ?? 'reda');
             $harga = (float) ($pArr['harga'] ?? 0);
             $cetak = (float) ($pArr['cetak'] ?? 0);
             $lipatFaktor = (float) ($pArr['lipat'] ?? 0);
-            $tarifLipat = (float) ($pArr['tarif'] ?? 0);
 
             if ($plates > 0 && $owner === 'customer') {
                 $items[] = [
@@ -217,7 +267,7 @@ class QuoteCalculatorService
                     'formula_text' => $fmt($plates).' plat · disediakan customer',
                 ];
             } elseif ($plates > 0 && $harga > 0) {
-                $sub = (int) round($plates * $harga);
+                $sub = $lineSubtotal($plates * $harga);
                 $items[] = [
                     'item_type' => 'Model',
                     'description' => 'Model'.$suffix,
@@ -234,7 +284,7 @@ class QuoteCalculatorService
             }
 
             if ($plates > 0 && $cetak > 0) {
-                $sub = (int) round($plates * $cetak);
+                $sub = $lineSubtotal($plates * $cetak);
                 $items[] = [
                     'item_type' => 'Ongkos Cetak',
                     'description' => 'Ongkos cetak'.$suffix,
@@ -251,9 +301,9 @@ class QuoteCalculatorService
             }
 
             $dasar = max(0.0, $oplah - 1000);
-            $drukRate = $v('druk');
+            $drukRate = $components === null ? $v('druk') : (float) ($quoteLines->get('Druk '.$num)['rate'] ?? 0);
             if ($plates > 0 && $dasar > 0 && $drukRate > 0) {
-                $sub = (int) round($dasar * $plates * $drukRate);
+                $sub = $lineSubtotal($dasar * $plates * $drukRate);
                 $items[] = [
                     'item_type' => 'Druk',
                     'description' => 'Druk'.$suffix,
@@ -269,37 +319,55 @@ class QuoteCalculatorService
                 ];
             }
 
-            if ($lipatFaktor > 0) {
-                $folded = true;
-                $kena = max(0.0, $oplah - 3000);
-                $lipatQty = $kena * $lipatFaktor;
-                if ($lipatQty > 0 && $tarifLipat > 0) {
-                    $sub = (int) round($lipatQty * $tarifLipat);
+            $foldLine = $quoteLines->get('Lipat '.$num);
+            if ($foldLine && $lipatFaktor > 0) {
+                $kena = $foldLine['qty'] / $lipatFaktor;
+                $tarifLipat = $foldLine['rate'];
+                $items[] = [
+                    'item_type' => 'Jasa',
+                    'description' => 'Lipat'.$suffix,
+                    'qty' => $foldLine['qty'],
+                    'unit' => 'lembar',
+                    'unit_price' => $tarifLipat,
+                    'subtotal' => $lineSubtotal($foldLine['total']),
+                    'folds' => null,
+                    'calc_mode' => 'unit',
+                    'components_json' => [],
+                    'fixed_cost' => 0,
+                    'formula_text' => $fmt($oplah).' lembar · lipat '.$lipatFaktor.' × Rp '.$fmt($tarifLipat).' · kena '.$fmt($kena).' lembar',
+                ];
+            }
+            if ($components !== null) {
+                $cutLine = $quoteLines->get('Potong '.$num);
+                if ($cutLine) {
                     $items[] = [
                         'item_type' => 'Jasa',
-                        'description' => 'Lipat'.$suffix,
-                        'qty' => $lipatQty,
-                        'unit' => 'lembar',
-                        'unit_price' => $tarifLipat,
-                        'subtotal' => $sub,
+                        'description' => 'Potong'.$suffix,
+                        'qty' => $cutLine['qty'],
+                        'unit' => 'kg',
+                        'unit_price' => $cutLine['rate'],
+                        'subtotal' => $cutLine['total'],
                         'folds' => null,
                         'calc_mode' => 'unit',
                         'components_json' => [],
                         'fixed_cost' => 0,
-                        'formula_text' => $fmt($oplah).' lembar · lipat '.$lipatFaktor.' × Rp '.$fmt($tarifLipat).' · kena '.$fmt($kena).' lembar',
+                        'formula_text' => $fmt($cutLine['qty']).' kg × Rp '.$fmt($cutLine['rate']).'/kg',
                     ];
                 }
+                $componentRates = array_pad($componentRates, count($items), (float) ($components[$i]['persen'] ?? 0));
             }
         }
 
-        if ($folded) {
+        $fixedFoldLine = $quoteLines->get('Biaya tetap lipat');
+        if ($fixedFoldLine) {
+            $componentRates[count($items)] = (float) ($components[0]['persen'] ?? 0);
             $items[] = [
                 'item_type' => 'Jasa',
                 'description' => 'Biaya tetap lipat',
                 'qty' => 1.0,
                 'unit' => 'paket',
-                'unit_price' => 150000.0,
-                'subtotal' => 150000,
+                'unit_price' => $fixedFoldLine['rate'],
+                'subtotal' => (int) round($fixedFoldLine['total']),
                 'folds' => null,
                 'calc_mode' => 'direct',
                 'components_json' => [],
@@ -310,7 +378,7 @@ class QuoteCalculatorService
 
         $berat = $v('berat');
         $potong = $v('potong');
-        if ($berat > 0 && $potong > 0) {
+        if ($components === null && $berat > 0 && $potong > 0) {
             $sub = (int) round($berat * $potong);
             $items[] = [
                 'item_type' => 'Jasa',
@@ -334,7 +402,7 @@ class QuoteCalculatorService
             $eQty = (float) ($extra['qty'] ?? 0);
             $eRate = (float) ($extra['harga'] ?? 0);
             if ($eQty > 0 && $eRate > 0) {
-                $sub = (int) round($eQty * $eRate);
+                $sub = $lineSubtotal($eQty * $eRate);
                 $items[] = [
                     'item_type' => 'Lain',
                     'description' => trim((string) ($extra['nama'] ?? '')) ?: 'Biaya tambahan',
@@ -352,7 +420,37 @@ class QuoteCalculatorService
         }
 
         // Absorb margin into priced lines so Margin is never exposed as a separate line to customer
-        if ($gain > 0 && $biaya > 0) {
+        if ($components !== null) {
+            // Round the running total so fractional lines add up to the quoted rupiah amount.
+            $running = 0.0;
+            $rounded = 0;
+            foreach ($items as $idx => &$item) {
+                $rate = $componentRates[$idx] ?? 0;
+                $amount = $item['subtotal'];
+                $running += $amount + $amount * $rate / 100;
+                $next = (int) round($running);
+                $item['subtotal'] = $next - $rounded;
+                $rounded = $next;
+                if ($amount > 0) {
+                    $chargeQty = round($item['qty'], 2) * ($item['folds'] ?? 1);
+                    $unitPrice = $chargeQty > 0 ? round(($amount + $amount * $rate / 100) / $chargeQty, 2) : 0;
+                    if ((int) round($chargeQty * $unitPrice) !== $item['subtotal'] || ($item['item_type'] === 'Druk' && $item['subtotal'] === 0)) {
+                        $item['item_type'] = 'Jasa';
+                        $item['qty'] = 1;
+                        $item['unit'] = 'paket';
+                        $item['unit_price'] = $item['subtotal'];
+                        $item['folds'] = null;
+                        $item['calc_mode'] = 'direct';
+                        $item['formula_text'] = '';
+                    } elseif ($rate > 0 || round($item['unit_price'], 2) !== $unitPrice) {
+                        $item['unit_price'] = $unitPrice;
+                        $item['formula_text'] = '';
+                    }
+                }
+            }
+            unset($item);
+            $rawDiscount = max(0, $rounded - (int) round($result['total']));
+        } elseif ($gain > 0 && $biaya > 0) {
             $factor = 1 + ($gain / $biaya);
             $scaledSum = 0;
             $largestIdx = null;

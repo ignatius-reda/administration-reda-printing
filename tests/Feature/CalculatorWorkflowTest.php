@@ -79,7 +79,53 @@ class CalculatorWorkflowTest extends TestCase
         $this->assertSame('broker', $order->segment);
     }
 
-    public function test_quote_uses_a_separate_divisor_for_inner_plates_only(): void
+    public function test_complete_quote_uses_set_material_for_bending_and_wrapping(): void
+    {
+        $this->post('/calculator/quotes', [
+            'mode' => 'lengkap',
+            'nama' => 'Kertas isi per rim',
+            'satuan' => 'buku',
+            'oplah' => 38000,
+            'fields' => [
+                'bahan' => 38500,
+                'halaman' => 5,
+                'perLembar' => 4,
+                'perLembarPlat' => 2,
+                'up' => 2,
+                'plat' => 2,
+                'hargaPlat' => 37000,
+                'cetak' => 80000,
+                'druk' => 30,
+                'pengurang' => 1000,
+                'faktor' => 2,
+                'tarifLipat' => 10,
+                'tetap' => 150000,
+                'tinggi' => 2,
+                'tinggiWrap' => 5,
+                'tebal' => 3,
+                'bending' => 4,
+                'wrapping' => 2,
+            ],
+            'isi' => ['panjang' => 109, 'lebar' => 79, 'gsm' => 80, 'harga' => 17000],
+        ])->assertSessionHasNoErrors();
+
+        $quote = Quote::query()->firstOrFail();
+        $lines = collect($quote->result_json['lines'])->keyBy('name');
+        $paper = $lines->get('Kertas isi (rim)');
+        $this->assertSame(48.125, $paper['qty']);
+        $this->assertEquals(585548, $paper['rate']);
+        $this->assertEquals(28179497.5, $paper['total']);
+        $this->assertEquals(185000, $lines->get('Plat isi')['total']);
+        $this->assertEquals(200000, $lines->get('Cetak isi')['total']);
+        $this->assertEquals(2812500, $lines->get('Druk isi')['total']);
+        $this->assertEquals(1052500, $lines->get('Lipat')['total']);
+        $this->assertEquals(526250, $lines->get('Komplit')['total']);
+        $this->assertEquals(924000, $lines->get('Bending')['total']);
+        $this->assertEquals(1155000, $lines->get('Wrapping')['total']);
+        $this->assertSame(35034748, (int) $quote->total_cost);
+    }
+
+    public function test_plate_divisor_changes_inner_plates_only(): void
     {
         $payload = [
             'mode' => 'lengkap',
@@ -117,6 +163,105 @@ class CalculatorWorkflowTest extends TestCase
         $payload['fields']['perLembarPlat'] = 0;
         $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
         $this->assertSame($legacyLines->values()->all(), $quote->refresh()->result_json['lines']);
+    }
+
+    public function test_ongkos_quote_shares_fold_threshold_and_invoices_the_saved_cost(): void
+    {
+        $this->post('/calculator/quotes', [
+            'mode' => 'ongkos',
+            'nama' => 'Ongkos lipat dua komponen',
+            'satuan' => 'eks',
+            'fields' => ['druk' => 20, 'berat' => 15, 'potong' => 1000],
+            'plats' => [
+                ['oplah' => 2000, 'plat' => 2, 'set' => 5, 'harga' => 15000, 'cetak' => 50000, 'lipat' => 0, 'owner' => 'reda'],
+                ['oplah' => 3000, 'plat' => 3, 'set' => 4, 'harga' => 33000, 'cetak' => 75000, 'lipat' => 1, 'tarif' => 10, 'owner' => 'customer'],
+            ],
+        ])->assertSessionHasNoErrors();
+
+        $quote = Quote::query()->firstOrFail();
+        $lines = collect($quote->result_json['lines']);
+        $this->assertEquals(20000, $lines->firstWhere('name', 'Lipat 2')['total']);
+        $this->assertSame([150000], $lines->where('name', 'Biaya tetap lipat')->pluck('total')->all());
+        $this->assertSame(2415000, (int) $quote->total_price);
+        $this->assertEquals(483, $quote->unit_price);
+
+        $this->post("/calculator/quotes/{$quote->id}/to-invoice")->assertSessionHasNoErrors();
+        $order = Order::query()->firstOrFail();
+        $items = $order->invoiceItems()->get()->keyBy('description');
+        $this->assertSame(20000, (int) $items['Lipat 2']->subtotal);
+        $this->assertSame(150000, (int) $items['Biaya tetap lipat']->subtotal);
+        $this->assertSame(2415000, (int) $order->total);
+    }
+
+    public function test_ongkos_per_component_matches_reference_quote_and_invoice(): void
+    {
+        $this->post('/calculator/quotes', [
+            'mode' => 'ongkos',
+            'ongkos_per_component' => true,
+            'nama' => 'Acuan Ongkos Cetak',
+            'satuan' => 'eks',
+            'bulat' => 0,
+            'plats' => [
+                ['oplah' => 2000, 'unit_plat' => '1/1', 'plat' => 9, 'set' => 5, 'harga' => 15000, 'cetak' => 50000, 'owner' => 'reda',
+                    'druk' => 20, 'lipat' => 2, 'tarif' => 12, 'berat' => 10, 'potong' => 1000, 'persen' => 30, 'diskon' => 50000],
+                ['oplah' => 3000, 'unit_plat' => '2/1', 'set' => 4, 'harga' => 33000, 'cetak' => 75000, 'owner' => 'customer',
+                    'druk' => 25, 'lipat' => 1, 'tarif' => 10, 'berat' => 5, 'potong' => 800, 'persen' => 10, 'diskon' => 100000],
+            ],
+        ])->assertSessionHasNoErrors();
+
+        $quote = Quote::query()->firstOrFail();
+        $components = collect($quote->result_json['components']);
+        $this->assertEquals([10, 12], $components->pluck('plates')->all());
+        $this->assertEquals([1010000, 1524000], $components->pluck('subtotal')->all());
+        $this->assertEquals([1313000, 1676400], $components->pluck('total')->all());
+        $this->assertEquals([1263000, 1576400], $components->pluck('net')->all());
+        $this->assertSame(2839400, (int) $quote->total_price);
+        $this->assertEquals(567.88, $quote->unit_price);
+
+        $this->get("/calculator/quotes/{$quote->id}/pdf")->assertOk();
+        $this->post("/calculator/quotes/{$quote->id}/to-invoice")->assertSessionHasNoErrors();
+        $order = Order::query()->firstOrFail();
+        $items = $order->invoiceItems()->get()->keyBy('description');
+        $this->assertSame(2839400, (int) $order->total);
+        $this->assertSame(150000, (int) $order->discount);
+        $this->assertSame(2989400, (int) $items->sum('subtotal'));
+        $this->assertSame(195000, (int) $items['Biaya tetap lipat']->subtotal);
+        $this->assertSame(0, (int) $items['Model 2']->subtotal);
+        $this->assertSame(660000, (int) $items['Druk 2']->subtotal);
+        $this->assertEquals(27.5, $items['Druk 2']->unit_price);
+        $this->assertSame(4400, (int) $items['Potong 2']->subtotal);
+    }
+
+    public function test_ongkos_per_component_keeps_blank_rows_and_checks_discount_for_the_whole_quote(): void
+    {
+        $payload = [
+            'mode' => 'ongkos',
+            'ongkos_per_component' => true,
+            'nama' => 'Baris lipat dan potong kosong',
+            'satuan' => 'eks',
+            'persen' => 99,
+            'fields' => ['druk' => 999, 'berat' => 10, 'potong' => 999],
+            'plats' => [
+                ['oplah' => 1000, 'unit_plat' => '6/2', 'set' => 1, 'cetak' => 100, 'persen' => 10, 'diskon' => 200000],
+                ['oplah' => 1500, 'unit_plat' => '0/0', 'plat' => 2, 'set' => 1, 'cetak' => 100, 'lipat' => null, 'potong' => null],
+                ['oplah' => 2000, 'unit_plat' => 'manual', 'plat' => 3, 'set' => 1, 'cetak' => 100, 'lipat' => 1, 'tarif' => 10,
+                    'berat' => 5, 'potong' => 800],
+            ],
+        ];
+
+        $this->post('/calculator/quotes', $payload)->assertSessionHasErrors('diskon');
+        $payload['plats'][0]['diskon'] = 185380;
+        $this->post('/calculator/quotes', $payload)->assertSessionHasNoErrors();
+        $quote = Quote::query()->firstOrFail();
+        $result = $quote->result_json;
+        $this->assertEquals([8, 2, 3], array_column($result['components'], 'plates'));
+        $lines = collect($result['lines'])->keyBy('name');
+        $this->assertFalse($lines->has('Lipat 2'));
+        $this->assertFalse($lines->has('Potong 2'));
+        $this->assertEquals(15000, $lines['Lipat 3']['total']);
+        $this->assertEquals(4000, $lines['Potong 3']['total']);
+        $this->assertLessThan(0, $result['components'][0]['net']);
+        $this->assertSame(0, (int) $quote->total_price);
     }
 
     public function test_can_convert_ongkos_quote_to_clean_itemized_invoice_and_pdf_without_margin_leak(): void
