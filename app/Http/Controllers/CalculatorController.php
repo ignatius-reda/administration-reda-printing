@@ -55,6 +55,7 @@ class CalculatorController extends Controller
     {
         $data = $request->validate([
             'mode' => ['required', 'in:lengkap,ongkos'],
+            'ongkos_per_component' => ['sometimes', 'boolean'],
             'nama' => ['required', 'string', 'max:200'],
             'pelanggan' => ['nullable', 'string', 'max:150'],
             'telepon' => ['nullable', 'string', 'max:40'],
@@ -70,7 +71,7 @@ class CalculatorController extends Controller
             'cover' => ['nullable', 'array:panjang,lebar,gsm,harga'],
             'cover.*' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
             'plats' => ['nullable', 'array', 'list', 'max:100'],
-            'plats.*' => ['required', 'array:nama,oplah,plat,set,harga,cetak,lipat,tarif,owner'],
+            'plats.*' => ['required', 'array:nama,oplah,plat,set,harga,cetak,lipat,tarif,owner,unit_plat,druk,berat,potong,persen,diskon'],
             'plats.*.nama' => ['nullable', 'string', 'max:120'],
             'plats.*.oplah' => ['required', 'integer', 'min:0', 'max:1000000000'],
             'plats.*.plat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
@@ -80,6 +81,12 @@ class CalculatorController extends Controller
             'plats.*.lipat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
             'plats.*.tarif' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
             'plats.*.owner' => ['nullable', 'in:reda,customer'],
+            'plats.*.unit_plat' => ['nullable', 'string', 'max:40'],
+            'plats.*.druk' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats.*.berat' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'plats.*.potong' => ['nullable', 'numeric', 'min:0', 'max:1000000000000'],
+            'plats.*.persen' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+            'plats.*.diskon' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
             'extra' => ['nullable', 'array', 'list', 'max:100'],
             'extra.*' => ['required', 'array:nama,qty,harga'],
             'extra.*.nama' => ['nullable', 'string', 'max:200'],
@@ -87,8 +94,12 @@ class CalculatorController extends Controller
             'extra.*.harga' => ['required', 'numeric', 'min:0', 'max:1000000000000'],
         ]);
 
+        if (isset($data['ongkos_per_component'])) {
+            $data['ongkos_per_component'] = $data['mode'] === 'ongkos' && $request->boolean('ongkos_per_component');
+        }
         $result = $this->calculator->calculate($data);
-        if ($result['qty'] < 1 || $result['qty'] > 1e9 || $result['total'] <= 0) {
+        $totalForValidation = isset($result['components']) ? $result['biaya'] + $result['gain'] : $result['total'];
+        if ($result['qty'] < 1 || $result['qty'] > 1e9 || $totalForValidation <= 0) {
             throw ValidationException::withMessages(['oplah' => 'Lengkapi oplah dan komponen biaya penawaran.']);
         }
 

@@ -57,12 +57,25 @@ interface Props {
 
 type ViewTab = 'list' | 'lengkap' | 'ongkos' | 'presets' | 'papers';
 
+const plateUnits = ['1/1', '2/1', '2/2', '4/1', '4/2', '4/3', '4/4'];
+
 function formatRp(n: number): string {
     return 'Rp ' + Math.round(n || 0).toLocaleString('id-ID');
 }
 
+function formatUnitPrice(n: number): string {
+    return 'Rp ' + n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+function platesPerSet(component: Record<string, number | string>): number {
+    const match = String(component.unit_plat ?? '').trim().match(/^([0-9]+)\s*\/\s*([0-9]+)$/);
+    const resolved = match ? Number(match[1]) + Number(match[2]) : 0;
+    return resolved > 0 && resolved <= 1e9 ? resolved : Number(component.plat ?? 0);
+}
+
 function calcClient(d: {
     mode: 'lengkap' | 'ongkos';
+    ongkos_per_component?: boolean;
     oplah: number;
     persen: number;
     diskon: number;
@@ -85,21 +98,28 @@ function calcClient(d: {
     const f = d.fields || {};
     const v = (k: string) => Number(f[k] || 0);
     let qty = Number(d.oplah || 0);
+    let totalBahanKertas = 0;
+    const perComponent = d.mode === 'ongkos' && d.ongkos_per_component;
+    const components: Array<{ subtotal: number; persen: number; diskon: number }> = [];
 
     if (d.mode === 'lengkap') {
         const perLembar = v('perLembar') || 1;
         const sheets = v('halaman') / perLembar;
         const plateSheets = v('halaman') / (v('perLembarPlat') || perLembar);
         const bahan = v('bahan');
-        paper('Kertas isi', (sheets * bahan) / (v('up') || 1), d.isi || {});
+        totalBahanKertas = sheets * bahan;
+        const innerPaper = d.isi || {};
+        const rim = totalBahanKertas / (v('up') || 1) / 500;
+        const rimPrice = (innerPaper.panjang || 0) * (innerPaper.lebar || 0) * (innerPaper.gsm || 0) * ((innerPaper.harga || 0) / 20_000);
+        pos('Kertas isi (rim)', rim, rimPrice);
         paper('Kertas cover', v('cover') / (v('perCover') || 1), d.cover || {});
         pos('Plat isi', v('plat') * plateSheets, v('hargaPlat'));
         pos('Cetak isi', v('plat') * sheets, v('cetak'));
-        pos('Druk isi', v('plat') * sheets * Math.max(0, bahan - v('pengurang')), v('druk'));
+        pos('Druk isi', v('plat') * Math.max(0, totalBahanKertas - sheets * v('pengurang')), v('druk'));
         pos('Plat cover', v('platCover'), v('hargaPlatCover'));
         pos('Cetak cover', v('platCover'), v('cetakCover'));
         pos('Druk cover', v('platCover') * Math.max(0, v('cover') - v('pengurang')), v('drukCover'));
-        const lipat = Math.max(0, bahan * sheets - 3000) * v('faktor') * v('tarifLipat') + v('tetap');
+        const lipat = Math.max(0, totalBahanKertas - 3000) * v('faktor') * v('tarifLipat') + v('tetap');
         pos('Lipat', 1, lipat);
         pos('Komplit', 1, lipat / 2);
         pos('Bending', v('tinggi') * v('tebal') * bahan, v('bending'));
@@ -108,32 +128,50 @@ function calcClient(d: {
     } else {
         qty = 0;
         let folded = false;
+        let remainingFoldThreshold = 3000;
         (d.plats || []).forEach((p, i) => {
             const q = Number(p.oplah || 0);
-            const plates = Number(p.plat || 0) * Number(p.set || 0);
+            const plates = (perComponent ? platesPerSet(p) : Number(p.plat || 0)) * Number(p.set || 0);
+            const firstLine = lines.length;
             qty += q;
             pos(`Plat ${i + 1}`, plates, p.owner === 'customer' ? 0 : Number(p.harga || 0));
             pos(`Cetak ${i + 1}`, plates, Number(p.cetak || 0));
-            pos(`Druk ${i + 1}`, plates * Math.max(0, q - 1000), v('druk'));
-            if (Number(p.lipat || 0) > 0) {
-                folded = true;
-                pos(`Lipat ${i + 1}`, Math.max(0, q - 3000) * Number(p.lipat || 0), Number(p.tarif || 0));
+            pos(`Druk ${i + 1}`, plates * Math.max(0, q - 1000), perComponent ? Number(p.druk || 0) : v('druk'));
+            const foldQty = Math.max(0, q - remainingFoldThreshold);
+            remainingFoldThreshold = Math.max(0, remainingFoldThreshold - q);
+            const foldFactor = Number(p.lipat || 0);
+            if (foldFactor > 0) {
+                folded = folded || q > 0;
+                pos(`Lipat ${i + 1}`, foldQty * foldFactor, Number(p.tarif || 0));
+            }
+            if (perComponent) {
+                pos(`Potong ${i + 1}`, Number(p.berat || 0), Number(p.potong || 0));
+                components.push({
+                    subtotal: lines.slice(firstLine).reduce((sum, line) => sum + line.total, 0),
+                    persen: Number(p.persen || 0),
+                    diskon: Number(p.diskon || 0),
+                });
             }
         });
-        if (folded) pos('Biaya tetap lipat', 1, 150000);
-        pos('Potong (kg)', v('berat'), v('potong'));
+        if (folded) {
+            pos('Biaya tetap lipat', 1, 150000);
+            if (perComponent) components[0].subtotal += 150000;
+        }
+        if (!perComponent) pos('Potong (kg)', v('berat'), v('potong'));
     }
 
     (d.extra || []).forEach((p) => pos(p.nama || 'Biaya tambahan', Number(p.qty || 0), Number(p.harga || 0)));
 
     const biaya = lines.reduce((a, b) => a + b.total, 0);
-    const gain = (biaya * Number(d.persen || 0)) / 100;
-    const total = Math.max(0, biaya + gain - Number(d.diskon || 0));
+    const gain = perComponent ? components.reduce((sum, p) => sum + (p.subtotal * p.persen) / 100, 0) : (biaya * d.persen) / 100;
+    const discount = perComponent ? components.reduce((sum, p) => sum + p.diskon, 0) : d.diskon;
+    const beforeDiscount = biaya + gain;
+    const total = Math.max(0, beforeDiscount - discount);
     const step = Number(d.bulat || 0);
     const rawUnit = qty > 0 ? total / qty : 0;
     const unit = step > 0 ? Math.ceil(rawUnit / step) * step : rawUnit;
 
-    return { lines, qty, biaya, gain, total, unit };
+    return { lines, qty, biaya, gain, total, unit, totalBahanKertas, discount, beforeDiscount };
 }
 
 export default function CalculatorIndex({ quotes, presets, papers }: Props) {
@@ -141,6 +179,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
     const [editingQuoteId, setEditingQuoteId] = useState<number | null>(null);
 
     const [mode, setMode] = useState<'lengkap' | 'ongkos'>('lengkap');
+    const [ongkosPerComponent, setOngkosPerComponent] = useState(false);
     const [nama, setNama] = useState('');
     const [pelanggan, setPelanggan] = useState('');
     const [telepon, setTelepon] = useState('');
@@ -172,16 +211,24 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
     const [presetName, setPresetName] = useState('');
     const [presetDefault, setPresetDefault] = useState(false);
     const paperForm = useForm({ name: '', length_cm: '109', width_cm: '79', gsm: '70', price_per_kg: '15500' });
+    const perComponentPricing = mode === 'ongkos' && ongkosPerComponent;
 
     const hasil = useMemo(
-        () => calcClient({ mode, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra }),
-        [mode, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra],
+        () => calcClient({ mode, ongkos_per_component: perComponentPricing, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra }),
+        [mode, perComponentPricing, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra],
     );
 
     function openNew(nextMode: 'lengkap' | 'ongkos') {
         setEditingQuoteId(null);
         setMode(nextMode);
+        setOngkosPerComponent(nextMode === 'ongkos');
         const def = presets.find((p) => p.is_default && p.mode === nextMode);
+        if (nextMode === 'ongkos') {
+            setPlats([{
+                nama: '', oplah: 2000, unit_plat: '2/2', plat: 0, set: 2, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda',
+                druk: def?.config_json.fields?.druk ?? 20, potong: def?.config_json.fields?.potong ?? 1000, persen: def?.config_json.persen ?? 25,
+            }]);
+        }
         if (def?.config_json) {
             setFields((prev) => ({ ...prev, perLembarPlat: 0, ...(def.config_json.fields ?? {}) }));
             if (def.config_json.persen !== undefined) setPersen(def.config_json.persen);
@@ -194,6 +241,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
         const p = q.payload_json as Record<string, unknown>;
         setEditingQuoteId(q.id);
         setMode(q.mode);
+        setOngkosPerComponent(Boolean(p.ongkos_per_component));
         setNama(q.job_name);
         setPelanggan(q.customer_name ?? '');
         setTelepon(q.phone ?? '');
@@ -216,8 +264,16 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
 
     function saveQuote() {
         if (!nama.trim()) return toast.error('Isi nama pekerjaan terlebih dahulu.');
+        if (perComponentPricing && hasil.discount > hasil.beforeDiscount) {
+            return toast.error('Diskon melebihi total penawaran.');
+        }
         setSaving(true);
-        const payload = { mode, nama, pelanggan, telepon, satuan, oplah, persen, diskon, bulat, fields, isi, cover, plats, extra };
+        const savedPlats = plats.map((row) => {
+            const savedRow = { ...row };
+            delete savedRow.unit_plat_choice;
+            return savedRow;
+        });
+        const payload = { mode, ongkos_per_component: perComponentPricing, nama, pelanggan, telepon, satuan, oplah, persen, diskon, bulat, fields, isi, cover, plats: savedPlats, extra };
         const opts = {
             preserveScroll: true,
             onSuccess: () => {
@@ -233,9 +289,12 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
 
     function savePreset() {
         if (!presetName.trim()) return toast.error('Isi nama preset tarif.');
+        const config = perComponentPricing
+            ? { fields: { druk: Number(plats[0]?.druk ?? 0), potong: Number(plats[0]?.potong ?? 0) }, persen: Number(plats[0]?.persen ?? 0), bulat }
+            : { fields, persen, bulat };
         router.post(
             '/calculator/presets',
-            { name: presetName.trim(), mode, is_default: presetDefault, config_json: { fields, persen, bulat } },
+            { name: presetName.trim(), mode, is_default: presetDefault, config_json: config },
             {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -253,6 +312,15 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
         setFields((prev) => ({ ...prev, perLembarPlat: 0, ...(p.config_json.fields ?? {}) }));
         if (p.config_json.persen !== undefined) setPersen(p.config_json.persen);
         if (p.config_json.bulat !== undefined) setBulat(p.config_json.bulat);
+        if (perComponentPricing) {
+            const { fields: rates, persen: margin } = p.config_json;
+            setPlats((rows) => rows.map((row) => ({
+                ...row,
+                druk: rates?.druk ?? row.druk ?? 0,
+                potong: rates?.potong ?? row.potong ?? 0,
+                persen: margin ?? row.persen ?? 0,
+            })));
+        }
         toast.success(`Preset "${p.name}" diterapkan.`);
     }
 
@@ -347,7 +415,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             </td>
                                             <td className="p-3 text-right font-semibold text-ink">{formatRp(q.total_price)}</td>
                                             <td className="p-3 text-right text-ink-secondary">
-                                                {formatRp(q.unit_price)} / {q.unit}
+                                                {q.mode === 'ongkos' && q.payload_json.ongkos_per_component ? formatUnitPrice(q.unit_price) : formatRp(q.unit_price)} / {q.unit}
                                             </td>
                                             <td className="p-3 text-right">
                                                 <div className="flex flex-wrap justify-end gap-1.5">
@@ -449,21 +517,21 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                         />
                                     </label>
                                 )}
-                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                {!perComponentPricing && <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Markup (%)</span>
                                     <NumericInput
                                         allowDecimal
                                         value={persen}
                                         onValueChange={(val) => setPersen(val)}
                                     />
-                                </label>
-                                <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
+                                </label>}
+                                {!perComponentPricing && <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Diskon (Rp)</span>
                                     <NumericInput
                                         value={diskon}
                                         onValueChange={(val) => setDiskon(val)}
                                     />
-                                </label>
+                                </label>}
                                 <label className="flex flex-col gap-1 text-[12.5px] font-medium text-ink">
                                     <span>Pembulatan unit</span>
                                     <Select value={bulat} onChange={(e) => setBulat(Number(e.target.value))}>
@@ -498,7 +566,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                     </div>
                                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                         {[
-                                            ['bahan', 'Set bahan'],
+                                            ['bahan', 'Set bahan (oplah + insip)'],
                                             ['halaman', 'Halaman isi'],
                                             ['perLembar', 'Hal / lembar'],
                                             ['up', 'Up / plano'],
@@ -519,6 +587,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                                 />
                                             </label>
                                         ))}
+                                        <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                            <span>Total Bahan Kertas</span>
+                                            <Input readOnly className="tabular-nums" value={hasil.totalBahanKertas.toLocaleString('id-ID', { maximumFractionDigits: 6 })} />
+                                        </label>
                                     </div>
                                     <div className="mt-4 grid grid-cols-2 gap-3 border-t border-hairline pt-4 sm:grid-cols-4">
                                         {[
@@ -638,7 +710,10 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             onClick={() =>
                                                 setPlats([
                                                     ...plats,
-                                                    { nama: '', oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda' },
+                                                    {
+                                                        nama: '', oplah: 1000, plat: 4, set: 1, harga: 37000, cetak: 60000, lipat: 0, tarif: 10, owner: 'reda',
+                                                        ...(perComponentPricing ? { unit_plat: '2/2', plat: 0, druk: plats[0]?.druk ?? 0, potong: plats[0]?.potong ?? 0, persen: plats[0]?.persen ?? 0 } : {}),
+                                                    },
                                                 ])
                                             }
                                         >
@@ -675,18 +750,65 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                                     />
                                                 </label>
                                                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                                                    {perComponentPricing && (
+                                                        <>
+                                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                                <span>Unit plat</span>
+                                                                <Select
+                                                                    value={p.unit_plat_choice ?? (plateUnits.includes(String(p.unit_plat)) ? p.unit_plat : p.unit_plat ? 'custom' : '')}
+                                                                    onChange={(e) =>
+                                                                        setPlats(plats.map((row, idx) => idx === i ? {
+                                                                            ...row, unit_plat_choice: e.target.value,
+                                                                            unit_plat: e.target.value === 'custom' ? '' : e.target.value, plat: 0,
+                                                                        } : row))
+                                                                    }
+                                                                >
+                                                                    <option value="" disabled>Pilih unit plat</option>
+                                                                    {plateUnits.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                                                                    <option value="custom">Kustom</option>
+                                                                </Select>
+                                                            </label>
+                                                            <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                                <span>Plat / keteran</span>
+                                                                <Input value={platesPerSet(p)} readOnly />
+                                                            </label>
+                                                            {(p.unit_plat_choice === 'custom' || (p.unit_plat && !plateUnits.includes(String(p.unit_plat)))) && (
+                                                                <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
+                                                                    <span>Unit plat kustom</span>
+                                                                    <Input
+                                                                        placeholder="Contoh: 6/2"
+                                                                        maxLength={40}
+                                                                        value={p.unit_plat ?? ''}
+                                                                        onChange={(e) =>
+                                                                            setPlats(plats.map((row, idx) => idx === i ? {
+                                                                                ...row, unit_plat_choice: 'custom', unit_plat: e.target.value, plat: 0,
+                                                                            } : row))
+                                                                        }
+                                                                    />
+                                                                </label>
+                                                            )}
+                                                        </>
+                                                    )}
                                                     {[
                                                         ['oplah', 'Oplah'],
-                                                        ['plat', 'Plat / keteran'],
+                                                        ...(!perComponentPricing ? [['plat', 'Plat / keteran']] : []),
                                                         ['set', 'Jml keteran'],
                                                         ['harga', 'Harga plat'],
                                                         ['cetak', 'Ongkos cetak'],
                                                         ['lipat', 'Faktor lipat'],
                                                         ['tarif', 'Tarif lipat'],
+                                                        ...(perComponentPricing ? [
+                                                            ['druk', 'Tarif druk (>1.000)'],
+                                                            ['berat', 'Berat potong (kg)'],
+                                                            ['potong', 'Tarif potong (Rp/kg)'],
+                                                            ['persen', 'Margin (%)'],
+                                                            ['diskon', 'Diskon (Rp)'],
+                                                        ] : []),
                                                     ].map(([k, lbl]) => (
                                                         <label key={k} className="flex flex-col gap-1 text-[12px] font-medium text-ink-secondary">
                                                             <span>{lbl}</span>
                                                             <NumericInput
+                                                                allowDecimal={perComponentPricing && ['harga', 'cetak', 'tarif', 'druk', 'berat', 'potong', 'persen', 'diskon'].includes(k)}
                                                                 value={Number(p[k] ?? 0)}
                                                                 onValueChange={(val) =>
                                                                     setPlats(
@@ -718,7 +840,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                     </div>
                                 </Card>
 
-                                <Card className="p-5 sm:p-6">
+                                {!perComponentPricing && <Card className="p-5 sm:p-6">
                                     <h3 className="mb-3.5 text-[15px] font-semibold tracking-[-0.015em] text-ink">Druk &amp; Potong</h3>
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                         {[
@@ -736,7 +858,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                             </label>
                                         ))}
                                     </div>
-                                </Card>
+                                </Card>}
                             </>
                         )}
 
@@ -845,12 +967,12 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                                 <strong className="font-semibold">{formatRp(hasil.biaya)}</strong>
                             </div>
                             <div className="flex justify-between">
-                                <span className="opacity-75">Keuntungan ({persen}%)</span>
+                                <span className="opacity-75">{perComponentPricing ? 'Keuntungan' : `Keuntungan (${persen}%)`}</span>
                                 <strong className="font-semibold text-success">{formatRp(hasil.gain)}</strong>
                             </div>
                             <div className="flex justify-between">
                                 <span className="opacity-75">Diskon</span>
-                                <strong className="font-semibold">{formatRp(diskon)}</strong>
+                                <strong className="font-semibold">{formatRp(hasil.discount)}</strong>
                             </div>
                         </div>
 
@@ -858,7 +980,7 @@ export default function CalculatorIndex({ quotes, presets, papers }: Props) {
                             <div className="text-[11px] font-medium tracking-[0.04em] uppercase opacity-70">TOTAL PENAWARAN</div>
                             <div className="mt-0.5 text-[28px] leading-tight font-semibold tracking-[-0.03em]">{formatRp(hasil.total)}</div>
                             <div className="mt-2 inline-flex rounded-full bg-accent px-3 py-1 text-[12px] font-semibold text-accent-fg">
-                                {formatRp(hasil.unit)} / {satuan || 'unit'}
+                                {perComponentPricing ? formatUnitPrice(hasil.unit) : formatRp(hasil.unit)} / {satuan || 'unit'}
                             </div>
                         </div>
 
