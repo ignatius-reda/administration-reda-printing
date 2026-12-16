@@ -165,6 +165,43 @@ class CalculatorWorkflowTest extends TestCase
         $this->assertSame($legacyLines->values()->all(), $quote->refresh()->result_json['lines']);
     }
 
+    public function test_complete_quote_uses_at_least_one_keteran_for_inner_pages(): void
+    {
+        $payload = [
+            'mode' => 'lengkap',
+            'nama' => 'Satu halaman isi',
+            'satuan' => 'buku',
+            'oplah' => 2000,
+            'fields' => [
+                'halaman' => 1,
+                'perLembar' => 2,
+                'perLembarPlat' => 4,
+                'bahan' => 2200,
+                'up' => 2,
+                'plat' => 2,
+                'hargaPlat' => 37000,
+                'cetak' => 80000,
+                'druk' => 20,
+                'pengurang' => 1000,
+                'platCover' => 1,
+                'hargaPlatCover' => 37000,
+            ],
+            'isi' => ['panjang' => 109, 'lebar' => 79, 'gsm' => 80, 'harga' => 17000],
+        ];
+
+        $this->post('/calculator/quotes', $payload)->assertSessionHasNoErrors();
+        $quote = Quote::query()->firstOrFail();
+        $lines = collect($quote->result_json['lines'])->keyBy('name');
+        $this->assertEquals(2.2, $lines['Kertas isi (rim)']['qty']);
+        $this->assertEquals(74000, $lines['Plat isi']['total']);
+        $this->assertEquals(160000, $lines['Cetak isi']['total']);
+        $this->assertEquals(48000, $lines['Druk isi']['total']);
+
+        $payload['fields']['halaman'] = 0;
+        $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
+        $this->assertSame(['Plat cover'], array_column($quote->refresh()->result_json['lines'], 'name'));
+    }
+
     public function test_ongkos_quote_shares_fold_threshold_and_invoices_the_saved_cost(): void
     {
         $this->post('/calculator/quotes', [

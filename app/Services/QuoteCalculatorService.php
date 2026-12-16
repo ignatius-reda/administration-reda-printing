@@ -53,8 +53,9 @@ class QuoteCalculatorService
 
         if ($mode === 'lengkap') {
             $perLembar = $v('perLembar') ?: 1;
-            $sheets = $v('halaman') / $perLembar;
-            $plateSheets = $v('halaman') / ($v('perLembarPlat') ?: $perLembar);
+            $halaman = $v('halaman');
+            $sheets = $halaman > 0 ? max(1, $halaman / $perLembar) : 0;
+            $plateSheets = $halaman > 0 ? max(1, $halaman / ($v('perLembarPlat') ?: $perLembar)) : 0;
             $bahan = $v('bahan');
             $totalBahanKertas = $sheets * $bahan;
             $up = $v('up') ?: 1;
