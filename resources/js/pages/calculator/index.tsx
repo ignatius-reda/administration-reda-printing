@@ -104,8 +104,9 @@ function calcClient(d: {
 
     if (d.mode === 'lengkap') {
         const perLembar = v('perLembar') || 1;
-        const sheets = v('halaman') / perLembar;
-        const plateSheets = v('halaman') / (v('perLembarPlat') || perLembar);
+        const halaman = v('halaman');
+        const sheets = halaman > 0 ? Math.max(1, halaman / perLembar) : 0;
+        const plateSheets = halaman > 0 ? Math.max(1, halaman / (v('perLembarPlat') || perLembar)) : 0;
         const bahan = v('bahan');
         totalBahanKertas = sheets * bahan;
         const innerPaper = d.isi || {};
