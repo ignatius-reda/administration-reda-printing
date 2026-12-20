@@ -105,8 +105,8 @@ function calcClient(d: {
     if (d.mode === 'lengkap') {
         const perLembar = v('perLembar') || 1;
         const halaman = v('halaman');
-        const sheets = halaman > 0 ? Math.max(1, halaman / perLembar) : 0;
-        const plateSheets = halaman > 0 ? Math.max(1, halaman / (v('perLembarPlat') || perLembar)) : 0;
+        const sheets = halaman / perLembar;
+        const plateSheets = halaman / (v('perLembarPlat') || perLembar);
         const bahan = v('bahan');
         totalBahanKertas = sheets * bahan;
         const innerPaper = d.isi || {};
@@ -115,8 +115,9 @@ function calcClient(d: {
         pos('Kertas isi (rim)', rim, rimPrice);
         paper('Kertas cover', v('cover') / (v('perCover') || 1), d.cover || {});
         pos('Plat isi', v('plat') * plateSheets, v('hargaPlat'));
-        pos('Cetak isi', v('plat') * sheets, v('cetak'));
-        pos('Druk isi', v('plat') * Math.max(0, totalBahanKertas - sheets * v('pengurang')), v('druk'));
+        pos('Cetak isi', v('plat') * plateSheets, v('cetak'));
+        const drukBahan = halaman === 1 ? totalBahanKertas : bahan;
+        pos('Druk isi', v('plat') * plateSheets * Math.max(0, drukBahan - v('pengurang')), v('druk'));
         pos('Plat cover', v('platCover'), v('hargaPlatCover'));
         pos('Cetak cover', v('platCover'), v('cetakCover'));
         pos('Druk cover', v('platCover') * Math.max(0, v('cover') - v('pengurang')), v('drukCover'));

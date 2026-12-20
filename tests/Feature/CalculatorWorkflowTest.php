@@ -116,16 +116,16 @@ class CalculatorWorkflowTest extends TestCase
         $this->assertEquals(585548, $paper['rate']);
         $this->assertEquals(28179497.5, $paper['total']);
         $this->assertEquals(185000, $lines->get('Plat isi')['total']);
-        $this->assertEquals(200000, $lines->get('Cetak isi')['total']);
-        $this->assertEquals(2812500, $lines->get('Druk isi')['total']);
+        $this->assertEquals(400000, $lines->get('Cetak isi')['total']);
+        $this->assertEquals(5625000, $lines->get('Druk isi')['total']);
         $this->assertEquals(1052500, $lines->get('Lipat')['total']);
         $this->assertEquals(526250, $lines->get('Komplit')['total']);
         $this->assertEquals(924000, $lines->get('Bending')['total']);
         $this->assertEquals(1155000, $lines->get('Wrapping')['total']);
-        $this->assertSame(35034748, (int) $quote->total_cost);
+        $this->assertSame(38047248, (int) $quote->total_cost);
     }
 
-    public function test_plate_divisor_changes_inner_plates_only(): void
+    public function test_plate_divisor_changes_inner_plate_printing_and_druk_costs(): void
     {
         $payload = [
             'mode' => 'lengkap',
@@ -158,14 +158,17 @@ class CalculatorWorkflowTest extends TestCase
         $this->assertSame(8, $quote->payload_json['fields']['perLembarPlat']);
         $this->assertEquals(25, $updatedLines->get('Plat isi')['qty']);
         $this->assertEquals(925000, $updatedLines->get('Plat isi')['total']);
-        $this->assertSame($legacyLines->except('Plat isi')->all(), $updatedLines->except('Plat isi')->all());
+        $this->assertEquals(1500000, $updatedLines->get('Cetak isi')['total']);
+        $this->assertEquals(225000, $updatedLines->get('Druk isi')['total']);
+        $plateCosts = ['Plat isi', 'Cetak isi', 'Druk isi'];
+        $this->assertSame($legacyLines->except($plateCosts)->all(), $updatedLines->except($plateCosts)->all());
 
         $payload['fields']['perLembarPlat'] = 0;
         $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
         $this->assertSame($legacyLines->values()->all(), $quote->refresh()->result_json['lines']);
     }
 
-    public function test_complete_quote_uses_at_least_one_keteran_for_inner_pages(): void
+    public function test_complete_quote_accepts_fractional_keteran_below_one(): void
     {
         $payload = [
             'mode' => 'lengkap',
@@ -192,10 +195,14 @@ class CalculatorWorkflowTest extends TestCase
         $this->post('/calculator/quotes', $payload)->assertSessionHasNoErrors();
         $quote = Quote::query()->firstOrFail();
         $lines = collect($quote->result_json['lines'])->keyBy('name');
-        $this->assertEquals(2.2, $lines['Kertas isi (rim)']['qty']);
-        $this->assertEquals(74000, $lines['Plat isi']['total']);
-        $this->assertEquals(160000, $lines['Cetak isi']['total']);
-        $this->assertEquals(48000, $lines['Druk isi']['total']);
+        $this->assertEquals(1.1, $lines['Kertas isi (rim)']['qty']);
+        $this->assertEquals(18500, $lines['Plat isi']['total']);
+        $this->assertEquals(40000, $lines['Cetak isi']['total']);
+        $this->assertEquals(1000, $lines['Druk isi']['total']);
+
+        $payload['fields']['pengurang'] = 1200;
+        $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();
+        $this->assertNotContains('Druk isi', array_column($quote->refresh()->result_json['lines'], 'name'));
 
         $payload['fields']['halaman'] = 0;
         $this->put("/calculator/quotes/{$quote->id}", $payload)->assertSessionHasNoErrors();

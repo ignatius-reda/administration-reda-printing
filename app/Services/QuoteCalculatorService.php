@@ -54,8 +54,8 @@ class QuoteCalculatorService
         if ($mode === 'lengkap') {
             $perLembar = $v('perLembar') ?: 1;
             $halaman = $v('halaman');
-            $sheets = $halaman > 0 ? max(1, $halaman / $perLembar) : 0;
-            $plateSheets = $halaman > 0 ? max(1, $halaman / ($v('perLembarPlat') ?: $perLembar)) : 0;
+            $sheets = $halaman / $perLembar;
+            $plateSheets = $halaman / ($v('perLembarPlat') ?: $perLembar);
             $bahan = $v('bahan');
             $totalBahanKertas = $sheets * $bahan;
             $up = $v('up') ?: 1;
@@ -68,8 +68,9 @@ class QuoteCalculatorService
             $paper('Kertas cover', $v('cover') / $perCover, is_array($d['cover'] ?? null) ? $d['cover'] : []);
 
             $pos('Plat isi', $v('plat') * $plateSheets, $v('hargaPlat'));
-            $pos('Cetak isi', $v('plat') * $sheets, $v('cetak'));
-            $pos('Druk isi', $v('plat') * max(0, $totalBahanKertas - $sheets * $v('pengurang')), $v('druk'));
+            $pos('Cetak isi', $v('plat') * $plateSheets, $v('cetak'));
+            $drukBahan = $halaman === 1.0 ? $totalBahanKertas : $bahan;
+            $pos('Druk isi', $v('plat') * $plateSheets * max(0, $drukBahan - $v('pengurang')), $v('druk'));
             $pos('Plat cover', $v('platCover'), $v('hargaPlatCover'));
             $pos('Cetak cover', $v('platCover'), $v('cetakCover'));
             $pos('Druk cover', $v('platCover') * max(0, $v('cover') - $v('pengurang')), $v('drukCover'));
